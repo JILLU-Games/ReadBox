@@ -458,3 +458,14 @@ Formal release RG-01..17 remains NO-GO.
 | User manual acceptance | Login, inbox, existing mail/attachment, test send/receive, logout/re-login | 5/5 USER-CONFIRMED PASS |
 | Destructive restore / independent external DR exercise | Not conducted | NOT RUN |
 Notes-only successor Git commit documents evidence and should not change VPS deployed SHA. Full R-06 release NO-GO.
+
+## AU-CLI-JOBCTRL-01 — implemented vs evidence boundary (2026-11-27 UTC)
+| Item | Evidence | Result |
+|---|---|---|
+| Disabled Compose interactive stdin for final read-only Prisma check | `exec -T --interactive=false` + `</dev/null` in guarded shell | SOURCE IMPLEMENTED |
+| Preserved existing runtime database and safety wrapper | `SKIP_MIGRATIONS=true`, `./readbox-start.sh`, `migrate status` | SOURCE/TEST PASS |
+| Bounded timeout and nonzero exit | Unchanged `timeout 60`; fake timeout 124 and Docker failure exercised | MOCK REGRESSION PASS |
+| Focused disposable verification | GitHub Actions [#46011011706](https://github.com/vibtoolshq/ReadBox/actions/runs/46011011706), tested `f26809ae93b65eba6a8d816fb464ed673b596627`, 16/16 | CI PASS, unchanged workflow |
+| Exact signal reproduction and real host behavior | No new PTY/signal probe, Docker host run or VPS operation | UNVERIFIED |
+| Production release | 7 original findings OPEN, RG-01..17 not signed | NO-GO |
+Final notes-only and source publication are gated on exact six-path diff audit and 3/3 non-force ref readback. Previously approved operational LIVE-VPS-UPDATE-01 remains closed on user evidence, not a new live acceptance.

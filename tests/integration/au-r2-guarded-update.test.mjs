@@ -70,15 +70,17 @@ test("single-command preflight precedes fresh backup and update; readiness follo
   assert.match(python,/AU_R2_LOCAL_CHECKSUM_MISMATCH/);
 });
 
-test("AU-PRISMA-CLI-01 passes runtime DB URL via startup wrapper, skips deploy, and fails closed", () => {
+test("AU-PRISMA-CLI-01 and AU-CLI-JOBCTRL-01 preserve runtime DB URL, noninteractive stdin, timeout and fail-closed status", () => {
   const marker="# Read-only migration status. Web boot has already applied migrations.";
   const start=guard.indexOf(marker);
   const end=guard.indexOf("systemctl is-active --quiet readbox-backup-agent.service",start);
   assert.ok(start>=0 && end>start, "exact bounded post-update status gate exists");
   const snippet=guard.slice(start,end);
-  assert.match(snippet,/exec -T -e SKIP_MIGRATIONS=true web/);
+  assert.match(snippet,/timeout 60 docker compose --project-name readbox/);
+  assert.match(snippet,/exec -T --interactive=false -e SKIP_MIGRATIONS=true web/);
   assert.match(snippet,/\.\/readbox-start\.sh node \.\/node_modules\/prisma\/build\/index\.js migrate status/);
-  assert.doesNotMatch(snippet,/migrate deploy|git merge|docker compose (?:up|down)/);
+  assert.match(snippet,/migrate status\s*<\/dev\/null\s*>\/dev\/null/);
+  assert.doesNotMatch(snippet,/timeout\s+--foreground|migrate deploy|git merge|docker compose (?:up|down)/);
   const wrapper=readFileSync("Dockerfile","utf8");
   const entrypoint=readFileSync("entrypoint.sh","utf8");
   assert.match(wrapper,/cat > \.\/readbox-start\.sh/);
@@ -88,27 +90,30 @@ test("AU-PRISMA-CLI-01 passes runtime DB URL via startup wrapper, skips deploy, 
   assert.match(entrypoint,/skipping Prisma migrate deploy/);
   const harness=[
     "set -Eeuo pipefail",
-    "timeout() { [[ \"$1\" == 60 ]] || return 90; shift; \"$@\"; }",
+    "timeout() { [[ \"$1\" == 60 ]] || return 90; shift; [[ \"$TIMEOUT_MIGRATE\" != 1 ]] || return 124; \"$@\"; }",
     "docker() {",
-    "  [[ \"$*\" == 'compose --project-name readbox -f docker-compose.yml exec -T -e SKIP_MIGRATIONS=true web ./readbox-start.sh node ./node_modules/prisma/build/index.js migrate status' ]] || return 91",
+    "  [[ \"$*\" == 'compose --project-name readbox -f docker-compose.yml exec -T --interactive=false -e SKIP_MIGRATIONS=true web ./readbox-start.sh node ./node_modules/prisma/build/index.js migrate status' ]] || return 91",
     "  [[ \"$FAIL_MIGRATE\" != 1 ]] || return 92",
+    "  local leaked=''",
+    "  if IFS= read -r -t 0.2 leaked; then printf 'MOCK_STDIN_LEAK\n' >&2; return 93; fi",
     "  printf 'MOCK_WRAPPER_OK\n' >&2",
     "}",
     "die() { printf 'GATE_STOP:%s\n' \"$1\"; exit 2; }",
     snippet,
     "echo MIGRATION_GATE_PASS",
   ].join("\n");
-  for(const [fail,pass] of [["0",true],["1",false]]) {
+  // Supply input on purpose: the guarded Docker command must receive EOF instead.
+  for(const [fail,timedOut,pass] of [["0","0",true],["1","0",false],["0","1",false]]) {
     const result=spawnSync("bash",["-c",harness],{
-      encoding:"utf8",env:{...process.env,FAIL_MIGRATE:fail}
+      encoding:"utf8",input:"SENTINEL_STDIN_MUST_NOT_REACH_DOCKER\n",
+      env:{...process.env,FAIL_MIGRATE:fail,TIMEOUT_MIGRATE:timedOut}
     });
     assert.equal(result.status===0,pass,result.stderr);
     assert.equal(result.stdout.includes("MIGRATION_GATE_PASS"),pass);
     assert.equal(result.stdout.includes("GATE_STOP:POST_UPDATE_MIGRATION_STATUS_FAILED"),!pass);
-    assert.doesNotMatch(result.stdout+result.stderr,/migrate deploy.*executed/);
+    assert.doesNotMatch(result.stdout+result.stderr,/MOCK_STDIN_LEAK|migrate deploy.*executed/);
   }
 });
-
 /* PYTHON_START
 import hashlib, importlib.util, tempfile
 from pathlib import Path
