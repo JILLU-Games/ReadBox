@@ -224,7 +224,7 @@ test("guarded PostgreSQL Email API: migration, access lifecycle, quotas, isolati
 
   // SQL trigger injects app-transaction rollback only for this fixture address.
   const faultEmail="tx-fault@"+domainName;
-  await db.$executeRawUnsafe("CREATE FUNCTION public.eapi_a01_fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.local_part = 'tx-fault' THEN RAISE EXCEPTION 'synthetic transaction failure'; END IF; RETURN NEW; END $");
+  await db.$executeRawUnsafe("CREATE FUNCTION public.eapi_a01_fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $fixture$ BEGIN IF NEW.local_part = 'tx-fault' THEN RAISE EXCEPTION 'synthetic transaction failure'; END IF; RETURN NEW; END; $fixture$");
   await db.$executeRawUnsafe("CREATE TRIGGER eapi_a01_fixture_reject BEFORE INSERT ON public.mailboxes FOR EACH ROW EXECUTE FUNCTION public.eapi_a01_fixture_reject()");
   try {
    await assert.rejects(create("tx-fault","a01-tx-fault"),status(503));
