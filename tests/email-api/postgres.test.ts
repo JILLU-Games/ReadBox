@@ -12,7 +12,7 @@ test("guarded PostgreSQL Email API: migration, access lifecycle, quotas, isolati
  // The guarded test process alone receives a verified disposable URL. No production target.
  process.env.DATABASE_URL=target.connectionString;
  process.env.AUTH_ENABLED="true";process.env.AUTH_SECRET="disposable-email-api-test-secret-00000000";
- process.env.DEV_AUTH_MODE="off";process.env.NODE_ENV="test";process.env.TRUST_PROXY_HEADERS="false";
+ Object.assign(process.env,{DEV_AUTH_MODE:"off",NODE_ENV:"test",TRUST_PROXY_HEADERS:"false"});
  process.env.MAIL_STORAGE_ROOT=join(root,"mail");process.env.ATTACHMENT_STORAGE_ROOT=join(root,"attachments");
  process.env.MAILBOX_PROVISION_LOCK_ROOT=join(root,"locks");
  const {getPrismaClient}=await import("@/core/database/client");
