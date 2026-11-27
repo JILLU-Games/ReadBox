@@ -134,11 +134,95 @@ def dump_db(args: argparse.Namespace, path: Path) -> None:
                     "-Fc", "--no-owner"), output=path)
 
 
+# Only the exact additive EMAIL-API-01 relations may be removed for a legacy dump.
+# No CASCADE, arbitrary schema drops, ledger edits or modifications of applied SQL.
+API_TABLES = frozenset((
+    "api_access_grants", "api_access_requests", "api_keys", "api_domain_grants",
+    "api_usage_days", "api_create_operations", "api_rate_buckets",
+))
+
+
+def api_dump_state(args: argparse.Namespace, path: Path) -> bool:
+    toc = command(compose(args, "exec", "-T", "postgres", "pg_restore", "--list"),
+                  input_file=path)
+    tables: set[str] = set()
+    data: set[str] = set()
+    for line in toc.splitlines():
+        row = re.match(r"^\d+;\s+\d+\s+\d+\s+(TABLE DATA|TABLE)\s+public\s+([a-z_]+)\s+", line)
+        if row and row[2] in API_TABLES:
+            (tables if row[1] == "TABLE" else data).add(row[2])
+    if tables == data == API_TABLES:
+        return True
+    if tables or data:
+        raise ValueError("Incomplete Email API archive schema or data.")
+    return False
+
+
+def api_sql(args: argparse.Namespace, statement: str) -> str:
+    return command(compose(args, "exec", "-T", "postgres", "psql",
+                           "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1",
+                           "-U", args.db_user, "-d", args.db_name, "-c", statement))
+
+
+def api_schema_state(args: argparse.Namespace) -> bool:
+    # Names here are compiled constants, never derived from an archive or IPC.
+    names = ",".join("'" + table + "'" for table in sorted(API_TABLES))
+    found = set(api_sql(args, "SELECT c.relname FROM pg_catalog.pg_class c "
+                       "JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace "
+                       "WHERE n.nspname='public' AND c.relname IN (" + names + ") "
+                       "AND c.relkind='r'").splitlines())
+    if found == API_TABLES:
+        return True
+    if found:
+        raise ValueError("Incomplete Email API database schema.")
+    return False
+
+
+def api_migration_state(args: argparse.Namespace, has_api: bool) -> None:
+    # The original R05 minimal fixture has no Prisma ledger. In actual Prisma
+    # snapshots the restored ledger, not a synthetic new entry, drives replay.
+    if api_sql(args, "SELECT to_regclass('public._prisma_migrations') IS NOT NULL") == "t":
+        applied = api_sql(args, "SELECT count(*) FROM public._prisma_migrations "
+                          "WHERE migration_name='20261128000000_email_api_access' "
+                          "AND finished_at IS NOT NULL AND rolled_back_at IS NULL")
+        if applied != ("1" if has_api else "0"):
+            raise ValueError("Email API migration history does not match archive schema.")
+
+
+def invalidate_restored_api(args: argparse.Namespace) -> None:
+    # Only intentional successful target apply calls this; never encrypted rollback.
+    api_sql(args, """BEGIN;
+        UPDATE public.api_keys SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL;
+        UPDATE public.api_access_grants
+          SET status='suspended', version=version+1, updated_at=clock_timestamp()
+          WHERE status='active';
+        DO $email_api$ BEGIN
+          IF EXISTS (SELECT 1 FROM public.api_keys WHERE revoked_at IS NULL)
+             OR EXISTS (SELECT 1 FROM public.api_access_grants WHERE status='active') THEN
+            RAISE EXCEPTION 'Email API restore credential invalidation incomplete';
+          END IF;
+        END; $email_api$;
+        COMMIT;""")
+    print("EMAIL_API_02_RESTORED_CREDENTIALS_INVALIDATED", flush=True)
+
+
 def restore_db(args: argparse.Namespace, path: Path) -> None:
+    incoming_api = api_dump_state(args, path)
+    current_api = api_schema_state(args)
+    if current_api and not incoming_api:
+        # The old TOC cannot drop these FKs before dropping users/domains. Remove
+        # only the exact seven additive tables together, without CASCADE. This
+        # occurs after a separate encrypted pre-state snapshot was written.
+        api_sql(args, "BEGIN; DROP TABLE " +
+                ", ".join("public." + table for table in sorted(API_TABLES)) + "; COMMIT;")
+        print("EMAIL_API_02_LEGACY_API_TABLES_REMOVED", flush=True)
     command(compose(args, "exec", "-T", "postgres", "pg_restore",
                     "-U", args.db_user, "-d", args.db_name,
                     "--clean", "--if-exists", "--exit-on-error",
                     "--single-transaction", "--no-owner"), input_file=path)
+    if api_schema_state(args) != incoming_api:
+        raise ValueError("Restored Email API schema does not match archive.")
+    api_migration_state(args, incoming_api)
 
 
 def running_services(args: argparse.Namespace) -> list[str]:
@@ -149,7 +233,7 @@ def running_services(args: argparse.Namespace) -> list[str]:
 
 
 @contextlib.contextmanager
-def frozen(args: argparse.Namespace):
+def frozen(args: argparse.Namespace, *, restart_allowed: list[bool] | None = None):
     services = running_services(args)
     if services:
         print("R05_MAINTENANCE: stopping previously-running service(s): " +
@@ -158,7 +242,12 @@ def frozen(args: argparse.Namespace):
     try:
         yield
     finally:
-        if services:
+        if restart_allowed is not None and not restart_allowed[0]:
+            # A BaseException (including an interrupted restore) must not resume
+            # API-capable services with ambiguous or resurrected credentials.
+            print("R05_CRITICAL: rollback failed or interrupted; API-enabled services remain stopped",
+                  file=sys.stderr, flush=True)
+        elif services:
             command(compose(args, "start", *list(reversed(services))))
             print("R05_MAINTENANCE: only previously-running services restarted", flush=True)
 
@@ -318,16 +407,40 @@ def restore(args: argparse.Namespace) -> None:
         metadata = decrypt_snapshot(args, args.input, args.identity, target)
         # Validate both encrypted input and the availability of a rollback
         # artifact BEFORE changing any service or database.
-        with frozen(args):
+        incoming_api = api_dump_state(args, target / "postgres.dump")
+        restart_allowed = [True]
+        with frozen(args, restart_allowed=restart_allowed):
+            current_api = api_schema_state(args)
+            api_migration_state(args, current_api)
+            api_enabled = current_api or incoming_api
             create_snapshot(args, before)
             encrypt(before, args.rollback_output, args.recipient)
             print("R05_ROLLBACK_ARTIFACT_ENCRYPTED_PASS", flush=True)
+            # Leave services stopped until target invalidation or exact rollback
+            # completes. The original no-API path retains its prior behavior.
+            if api_enabled:
+                restart_allowed[0] = False
             try:
                 apply_snapshot(args, target, metadata)
+                if incoming_api:
+                    invalidate_restored_api(args)
+                elif api_enabled:
+                    # Verified absent tables and ledger entry: the existing web
+                    # entrypoint replays the immutable additive migration on boot.
+                    print("EMAIL_API_02_LEGACY_DEFAULT_DENY", flush=True)
+                restart_allowed[0] = True
             except Exception:
                 print("R05_RESTORE_FAILED: attempting automatic local rollback", file=sys.stderr)
                 try:
+                    if (api_enabled and args.project == "readboxr05-ci"
+                            and os.environ.get("GITHUB_ACTIONS") == "true"
+                            and os.environ.get("GITHUB_REPOSITORY") == "vibtoolshq/ReadBox"
+                            and os.environ.get("READBOX_R05_DISPOSABLE") == "1"
+                            and os.environ.get("READBOX_R05_INJECT_API_ROLLBACK_FAILURE") == "1"):
+                        raise RuntimeError("Intentional disposable API rollback failure.")
                     apply_snapshot(args, before, validate_snapshot(before, args), allow_test_failure=False)
+                    # Exact pre-state, not a second intentional restore.
+                    restart_allowed[0] = True
                     print("R05_AUTOMATIC_ROLLBACK_PASS", flush=True)
                 except Exception:
                     print("R05_CRITICAL: rollback failed; operator intervention required",

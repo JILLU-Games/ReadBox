@@ -66,6 +66,7 @@ export interface AppShellProps {
 const workspaceNavigation = [
   { href: "/users", label: "Overview", icon: LayoutDashboard },
   { href: "/users/mailboxes", label: "My mailboxes", icon: Mail },
+  { href: "/users/api", label: "Email API", icon: ShieldCheck },
   { href: "/users/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -99,6 +100,7 @@ const managementGroups = [
         label: "Users control",
         icon: SlidersHorizontal,
       },
+      { href: "/vcon/api", label: "Email API", icon: ShieldCheck },
       { href: "/vcon/audit", label: "Audit & security", icon: ScrollText },
       {
         href: "/vcon/inquiries",

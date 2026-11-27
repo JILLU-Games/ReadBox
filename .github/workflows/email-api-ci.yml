@@ -1,7 +1,7 @@
 name: ReadBox Email API Phase-01 disposable acceptance
 on:
   push:
-    branches: [implementation/readbox-email-api-01]
+    branches: [implementation/readbox-email-api-01, implementation/readbox-email-api-02]
     paths:
       - 'prisma/schema.prisma'
       - 'prisma/migrations/20261128000000_email_api_access/migration.sql'
@@ -26,11 +26,25 @@ on:
       - 'tests/admin/phase6-settings-update-health.test.ts'
       - 'scripts/testing/postgres-integration.ts'
       - '.github/workflows/email-api-ci.yml'
+      - 'src/app/(workspace)/users/api/page.tsx'
+      - 'src/app/(workspace)/users/api/actions.ts'
+      - 'src/app/(workspace)/vcon/api/page.tsx'
+      - 'src/app/(workspace)/vcon/api/actions.ts'
+      - 'src/components/users/email-api-console.tsx'
+      - 'src/components/vcon/email-api-management-console.tsx'
+      - 'src/components/layout/app-shell.tsx'
+      - 'docs/USER-EMAIL-API.md'
+      - 'deployment/operations/compose_recovery.py'
+      - 'deployment/operations/tests/r05-rehearsal.sh'
+      - 'tests/email-api/management.test.ts'
+      - 'tests/ui/email-api-user.test.tsx'
+      - 'tests/ui/email-api-admin.test.tsx'
+      - 'tests/email-api/restore-contract.test.mjs'
 permissions:
   contents: read
 jobs:
   email-api-01:
-    if: github.repository == 'vibtoolshq/ReadBox'
+    if: github.repository == 'vibtoolshq/ReadBox' && github.ref == 'refs/heads/implementation/readbox-email-api-01'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -92,5 +106,98 @@ jobs:
         with:
           name: email-api-01-sanitized
           path: ${{ runner.temp }}/email-api-evidence/status.txt
+          retention-days: 14
+          if-no-files-found: error
+
+
+  email-api-02:
+    if: github.repository == 'vibtoolshq/ReadBox' && github.ref == 'refs/heads/implementation/readbox-email-api-02'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Exact frozen Phase-02 scope and immutable accepted Phase-01
+        shell: bash
+        run: |
+          set -euo pipefail
+          export EMAIL_API_02_BASE=27de6207170be0564c31b2399236c9316039d715
+          git merge-base --is-ancestor "$EMAIL_API_02_BASE" HEAD
+          git diff --check "$EMAIL_API_02_BASE" HEAD
+          python3 - <<'PY'
+          import os, subprocess
+          base=os.environ["EMAIL_API_02_BASE"]
+          allowed=set(["src/app/(workspace)/users/api/page.tsx","src/app/(workspace)/users/api/actions.ts","src/app/(workspace)/vcon/api/page.tsx","src/app/(workspace)/vcon/api/actions.ts","src/components/users/email-api-console.tsx","src/components/vcon/email-api-management-console.tsx","src/components/layout/app-shell.tsx","docs/USER-EMAIL-API.md","deployment/operations/compose_recovery.py","deployment/operations/tests/r05-rehearsal.sh","tests/email-api/management.test.ts","tests/ui/email-api-user.test.tsx","tests/ui/email-api-admin.test.tsx","tests/email-api/restore-contract.test.mjs",".github/workflows/email-api-ci.yml"])
+          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+          assert changed == allowed, sorted(changed ^ allowed)
+          assert not subprocess.check_output(["git","diff","--name-only",base,"HEAD","--","prisma","package.json","package-lock.json"],text=True).strip()
+          print("EMAIL_API_02_EXACT_SCOPE_PASS")
+          PY
+      - name: Locked dependencies, Prisma and source regression
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run db:validate
+          npm run lint -- --ignore-pattern src/core/setup/trusted-operations.ts
+          node scripts/testing/r06-verify-lint-baseline.mjs
+          npm run typecheck
+          node --conditions=react-server --import tsx --test tests/email-api/access.test.ts tests/email-api/service.test.ts tests/email-api/routes.test.ts
+          node --test tests/email-api/restore-contract.test.mjs
+          npm run test:unit
+          env -u DATABASE_URL npm run test:ui
+          npm run build
+          npm audit --omit=dev --audit-level=moderate
+          echo EMAIL_API_02_SOURCE_REGRESSION_PASS
+      - name: Guarded PostgreSQL Phase-01 integration regression
+        run: |
+          set -euo pipefail
+          bash scripts/testing/r06-ephemeral-postgres.sh
+          echo EMAIL_API_02_PHASE01_POSTGRES_PASS
+      - name: Guarded PostgreSQL management and standalone external HTTP
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_ACTIONS" = true && "$GITHUB_REPOSITORY" = vibtoolshq/ReadBox ]]
+          test ! -e compose.yaml
+          export AUTH_TEST_DATABASE_NAME="readbox_auth_test_$(openssl rand -hex 16)"
+          export AUTH_TEST_POSTGRES_PASSWORD="R06_Test_Db_Only_0123456789_Private_2026"
+          export AUTH_TEST_DATABASE_URL="postgresql://readbox_test:$AUTH_TEST_POSTGRES_PASSWORD@127.0.0.1:55432/$AUTH_TEST_DATABASE_NAME?schema=public"
+          unset DATABASE_URL
+          cp -- compose.dev.yaml compose.yaml
+          chmod 0600 compose.yaml
+          cleanup() {
+            docker compose --project-name readbox-auth-test -f compose.yaml --profile integration down -v --remove-orphans >/dev/null 2>&1 || true
+            rm -f -- compose.yaml
+          }
+          trap cleanup EXIT
+          docker compose --project-name readbox-auth-test -f compose.yaml --profile integration up -d --wait postgres-test
+          node --experimental-test-module-mocks --conditions=react-server --import tsx --test tests/email-api/management.test.ts
+      - name: Guarded old and new encrypted archive recovery, rollback and fail-closed restart
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq age acl
+          bash deployment/operations/tests/r05-rehearsal.sh
+          echo EMAIL_API_02_RECOVERY_PASS
+      - name: Final no deployment gate
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = vibtoolshq/ReadBox
+          mkdir -p "$RUNNER_TEMP/email-api-02-evidence"
+          printf 'candidate=%s\nphase=EMAIL-API-02\nsource=PASS\npostgres=PASS\nmanagement=PASS\nrestore=PASS\nproduction=NO-GO\n' "$GITHUB_SHA" > "$RUNNER_TEMP/email-api-02-evidence/status.txt"
+          echo EMAIL_API_02_DISPOSABLE_PASS_PRODUCTION_NO_GO
+      - uses: actions/upload-artifact@v4
+        with:
+          name: email-api-02-sanitized
+          path: ${{ runner.temp }}/email-api-02-evidence/status.txt
           retention-days: 14
           if-no-files-found: error
