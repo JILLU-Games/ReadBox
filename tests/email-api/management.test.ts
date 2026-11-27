@@ -25,8 +25,15 @@ test("guarded management actions: session ownership, approval, key lifecycle and
   });
   let session: { id: string; authSource: "user_table" | "admin_table"; isAdministrator: boolean } | null = null;
   const requireSession = async () => { if (!session) throw new Error("Synthetic anonymous session"); return session; };
-  // Real DB and access services; only the session boundary and Next cache are
-  // replaced in-process. The separate HTTP process uses the real app runtime.
+  // Parse the guarded disposable environment normally, but keep a mutable
+  // test-local copy for the four negative configuration cases.
+  const { parseEnvironment } = await import("@/config/env-schema");
+  const fixture = { ...parseEnvironment(process.env) };
+  mock.module(new URL("../../src/config/env.ts", import.meta.url).href, {
+    namedExports: { env: fixture },
+  });
+  // Real DB and access services; only configuration, session and Next cache
+  // are replaced in-process. The separate HTTP process uses the real app runtime.
   mock.module(new URL("../../src/core/auth/route-guards.ts", import.meta.url).href, {
     namedExports: { requireWorkspaceUser: requireSession, requireAdminUser: requireSession },
   });
