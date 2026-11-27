@@ -79,9 +79,9 @@ export function EmailApiConsole({ initial, loadAction, requestAction, issueActio
         {pending ? <p>A request is pending administrator review.</p> : <form onSubmit={request} className="space-y-3">
           <fieldset disabled={busy} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-3">
-              <label className={field}>Daily mailbox limit<Input required type="number" name="dailyCreateLimit" min={1} max={10000} defaultValue={Math.max(1, grant?.dailyCreateLimit ?? 10)} /></label>
-              <label className={field}>Domain limit<Input required type="number" name="maxApprovedDomains" min={1} max={500} defaultValue={Math.max(1, grant?.maxApprovedDomains ?? 1)} /></label>
-              <label className={field}>Requests per minute<Input required type="number" name="requestsPerMinute" min={1} max={600} defaultValue={grant?.requestsPerMinute ?? 60} /></label>
+              <label className={field} htmlFor="user-api-daily-limit">Daily mailbox limit<Input id="user-api-daily-limit" required type="number" name="dailyCreateLimit" min={1} max={10000} defaultValue={Math.max(1, grant?.dailyCreateLimit ?? 10)} /></label>
+              <label className={field} htmlFor="user-api-domain-limit">Domain limit<Input id="user-api-domain-limit" required type="number" name="maxApprovedDomains" min={1} max={500} defaultValue={Math.max(1, grant?.maxApprovedDomains ?? 1)} /></label>
+              <label className={field} htmlFor="user-api-rate-limit">Requests per minute<Input id="user-api-rate-limit" required type="number" name="requestsPerMinute" min={1} max={600} defaultValue={grant?.requestsPerMinute ?? 60} /></label>
             </div>
             <fieldset className="max-h-56 space-y-2 overflow-auto border border-border p-2"><legend className="text-xs">Requested domains</legend>
               {view.availableDomains.map(d => <label key={d.uuid} className="flex items-center gap-2 text-sm"><input type="checkbox" name="domainUuids" value={d.uuid} defaultChecked={grant?.domains.some(g => g.domain.uuid === d.uuid)} />{d.name}</label>)}
@@ -96,7 +96,7 @@ export function EmailApiConsole({ initial, loadAction, requestAction, issueActio
         {grant?.status === "active" && <form onSubmit={issue} className="space-y-3">
           <fieldset disabled={busy} className="space-y-3">
             <fieldset className="space-y-1"><legend className="text-xs">Key scopes</legend>{view.scopes.map(scope => <label className="flex gap-2 text-sm" key={scope}><input type="checkbox" name="scopes" value={scope} />{scope}</label>)}</fieldset>
-            <label className={field}>Expires in days<Input name="expiresInDays" type="number" min={1} max={365} defaultValue={30} required /></label>
+            <label className={field} htmlFor="user-api-key-expiry">Expires in days<Input id="user-api-key-expiry" name="expiresInDays" type="number" min={1} max={365} defaultValue={30} required /></label>
             <label className={field}>Rotate existing key (optional)<select className="border border-border bg-card p-2" name="rotate"><option value="">Create new key</option>{grant.keys.filter(k => !k.revokedAt).map(k => <option key={k.id} value={k.id}>{k.displayPrefix}</option>)}</select></label>
             <Button type="submit">Issue or rotate key</Button>
           </fieldset>

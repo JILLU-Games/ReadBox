@@ -71,9 +71,9 @@ export function EmailApiManagementConsole({ initial, loadAction, configureAction
           <form key={target + ":" + (pending?.id ?? grant?.version ?? "new")} onSubmit={save} className="space-y-3">
             <fieldset disabled={busy} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-3">
-                <label className={field}>Daily mailbox limit<Input required name="dailyCreateLimit" type="number" min={0} max={10000} defaultValue={pending?.requestedDailyLimit ?? grant?.dailyCreateLimit ?? 0} /></label>
-                <label className={field}>Domain limit<Input required name="maxApprovedDomains" type="number" min={0} max={500} defaultValue={pending?.requestedDomainCount ?? grant?.maxApprovedDomains ?? 0} /></label>
-                <label className={field}>Requests per minute<Input required name="requestsPerMinute" type="number" min={1} max={600} defaultValue={pending?.requestedRequestsPerMinute ?? grant?.requestsPerMinute ?? 60} /></label>
+                <label className={field} htmlFor="admin-api-daily-limit">Daily mailbox limit<Input id="admin-api-daily-limit" required name="dailyCreateLimit" type="number" min={0} max={10000} defaultValue={pending?.requestedDailyLimit ?? grant?.dailyCreateLimit ?? 0} /></label>
+                <label className={field} htmlFor="admin-api-domain-limit">Domain limit<Input id="admin-api-domain-limit" required name="maxApprovedDomains" type="number" min={0} max={500} defaultValue={pending?.requestedDomainCount ?? grant?.maxApprovedDomains ?? 0} /></label>
+                <label className={field} htmlFor="admin-api-rate-limit">Requests per minute<Input id="admin-api-rate-limit" required name="requestsPerMinute" type="number" min={1} max={600} defaultValue={pending?.requestedRequestsPerMinute ?? grant?.requestsPerMinute ?? 60} /></label>
               </div>
               <fieldset className="max-h-56 space-y-2 overflow-auto border border-border p-2"><legend className="text-xs">Approved domains</legend>
                 {selected.availableDomains.map(d => <label className="flex gap-2 text-sm" key={d.uuid}><input type="checkbox" name="domainUuids" value={d.uuid} defaultChecked={pending ? pending.requestedDomainUuids.includes(d.uuid) : grant?.domains.some(g => g.domain.uuid === d.uuid)} />{d.name}</label>)}
