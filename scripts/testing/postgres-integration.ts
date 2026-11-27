@@ -118,7 +118,9 @@ async function main(): Promise<void> {
       "--import",
       "tsx",
       "--test",
+      "--test-concurrency=1",
       "tests/auth/database-flow.test.ts",
+      "tests/email-api/postgres.test.ts",
     ],
     testEnvironment,
   );

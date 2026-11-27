@@ -1,0 +1,96 @@
+name: ReadBox Email API Phase-01 disposable acceptance
+on:
+  push:
+    branches: [implementation/readbox-email-api-01]
+    paths:
+      - 'prisma/schema.prisma'
+      - 'prisma/migrations/20261128000000_email_api_access/migration.sql'
+      - 'src/core/accounts/user-control-policy.ts'
+      - 'src/core/messages/service.ts'
+      - 'src/core/mailboxes/service.ts'
+      - 'src/core/audit/record.ts'
+      - 'src/core/email-api/contracts.ts'
+      - 'src/core/email-api/access.ts'
+      - 'src/core/email-api/usage.ts'
+      - 'src/core/email-api/service.ts'
+      - 'src/core/email-api/http.ts'
+      - 'src/app/api/v1/domains/route.ts'
+      - 'src/app/api/v1/mailboxes/route.ts'
+      - 'src/app/api/v1/mailboxes/[mailboxUuid]/messages/route.ts'
+      - 'src/app/api/v1/mailboxes/[mailboxUuid]/messages/[messageUuid]/route.ts'
+      - 'src/app/api/v1/usage/route.ts'
+      - 'tests/email-api/access.test.ts'
+      - 'tests/email-api/service.test.ts'
+      - 'tests/email-api/routes.test.ts'
+      - 'tests/email-api/postgres.test.ts'
+      - 'tests/admin/phase6-settings-update-health.test.ts'
+      - 'scripts/testing/postgres-integration.ts'
+      - '.github/workflows/email-api-ci.yml'
+permissions:
+  contents: read
+jobs:
+  email-api-01:
+    if: github.repository == 'vibtoolshq/ReadBox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Exact frozen phase scope and immutable applied migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          export EMAIL_API_BASE=86d2a2acdb0b16ead96ddd95254708da97c316d0
+          git merge-base --is-ancestor "$EMAIL_API_BASE" HEAD
+          git diff --check "$EMAIL_API_BASE" HEAD
+          python3 - <<'PY'
+          import os, subprocess
+          base=os.environ["EMAIL_API_BASE"]
+          allowed=set(["prisma/schema.prisma","prisma/migrations/20261128000000_email_api_access/migration.sql","src/core/accounts/user-control-policy.ts","src/core/messages/service.ts","src/core/mailboxes/service.ts","src/core/audit/record.ts","src/core/email-api/contracts.ts","src/core/email-api/access.ts","src/core/email-api/usage.ts","src/core/email-api/service.ts","src/core/email-api/http.ts","src/app/api/v1/domains/route.ts","src/app/api/v1/mailboxes/route.ts","src/app/api/v1/mailboxes/[mailboxUuid]/messages/route.ts","src/app/api/v1/mailboxes/[mailboxUuid]/messages/[messageUuid]/route.ts","src/app/api/v1/usage/route.ts","tests/email-api/access.test.ts","tests/email-api/service.test.ts","tests/email-api/routes.test.ts","tests/email-api/postgres.test.ts","tests/admin/phase6-settings-update-health.test.ts","scripts/testing/postgres-integration.ts",".github/workflows/email-api-ci.yml"])
+          changed=set(subprocess.check_output(["git","diff","--name-only",base,"HEAD"],text=True).splitlines())
+          assert changed == allowed, sorted(changed ^ allowed)
+          migrations=subprocess.check_output(["git","diff","--name-only",base,"HEAD","--","prisma/migrations"],text=True).splitlines()
+          assert migrations==["prisma/migrations/20261128000000_email_api_access/migration.sql"]
+          print("EMAIL_API_01_EXACT_SCOPE_PASS")
+          PY
+      - name: Locked dependencies, Prisma and focused source regression
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run db:validate
+          npm run lint -- --ignore-pattern src/core/setup/trusted-operations.ts
+          node scripts/testing/r06-verify-lint-baseline.mjs
+          npm run typecheck
+          node --conditions=react-server --import tsx --test tests/email-api/access.test.ts tests/email-api/service.test.ts tests/email-api/routes.test.ts
+          npm run test:unit
+          env -u DATABASE_URL npm run test:ui
+          npm run build
+          npm audit --omit=dev --audit-level=moderate
+          echo EMAIL_API_01_SOURCE_REGRESSION_PASS
+      - name: Guarded PostgreSQL 16 and real API concurrency
+        run: |
+          set -euo pipefail
+          bash scripts/testing/r06-ephemeral-postgres.sh
+          echo EMAIL_API_01_GUARDED_POSTGRES_PASS
+      - name: Final no deployment gate
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = vibtoolshq/ReadBox
+          mkdir -p "$RUNNER_TEMP/email-api-evidence"
+          printf 'candidate=%s\nphase=EMAIL-API-01\nsource=PASS\npostgres=PASS\nproduction=NO-GO\n' "$GITHUB_SHA" > "$RUNNER_TEMP/email-api-evidence/status.txt"
+          echo EMAIL_API_01_DISPOSABLE_PASS_PRODUCTION_NO_GO
+      - uses: actions/upload-artifact@v4
+        with:
+          name: email-api-01-sanitized
+          path: ${{ runner.temp }}/email-api-evidence/status.txt
+          retention-days: 14
+          if-no-files-found: error

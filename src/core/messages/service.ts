@@ -14,7 +14,8 @@ import { recordAudit } from "@/core/audit/record";
 import type { AuditWriteClient } from "@/core/audit/types";
 import { recalculateMailboxCounters } from "@/core/ingestion/counters";
 import { confinedPath, PathConfinementError } from "@/core/mailboxes/paths";
-import type { ProvisionLockOptions } from "@/core/mailboxes/provisioning";
+import { withProvisionLock, ProvisioningError, type ProvisionLockOptions } from "@/core/mailboxes/provisioning";
+import { join } from "node:path";
 import {
   bulkPurgeMailboxes,
   provisionMailbox,
@@ -50,6 +51,7 @@ export interface UserWorkspaceActor {
   readonly authSource?: "admin_table" | "user_table";
   readonly username?: string;
   readonly isAdministrator: boolean;
+  readonly apiAllowedDomainUuids?: readonly string[];
   readonly headers?: Pick<Headers, "get">;
   readonly clientIp?: string | null;
   readonly userAgent?: string | null;
@@ -287,7 +289,7 @@ function parseAddressArray(raw: unknown): string[] {
 }
 
 function buildAccessibleMailboxWhere(
-  actor: Pick<UserWorkspaceActor, "userId" | "isAdministrator">,
+  actor: Pick<UserWorkspaceActor, "userId" | "isAdministrator" | "apiAllowedDomainUuids">,
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   if (actor.isAdministrator) {
@@ -304,6 +306,9 @@ function buildAccessibleMailboxWhere(
       },
     },
     ...extra,
+    ...(actor.apiAllowedDomainUuids === undefined ? {} : {
+      domain: { uuid: { in: [...actor.apiAllowedDomainUuids] }, status: "active", verificationStatus: "verified" },
+    }),
   };
 }
 
@@ -336,7 +341,7 @@ function buildAccessibleMessageWhere(
 
 async function resolveActorCapabilities(
   prisma: Partial<Pick<PrismaClient, "userAccessPolicy" | "userControlSettings">>,
-  actor: Pick<UserWorkspaceActor, "userId" | "isAdministrator">,
+  actor: Pick<UserWorkspaceActor, "userId" | "isAdministrator" | "apiAllowedDomainUuids">,
 ): Promise<UserAccessCapabilities> {
   if (actor.isAdministrator) {
     return {
@@ -348,6 +353,11 @@ async function resolveActorCapabilities(
       autoDeleteEnabled: false,
       autoDeleteDays: 0,
     };
+  }
+  if (actor.apiAllowedDomainUuids !== undefined) {
+    const settings = await getUserControlSettings(prisma, { strict: true });
+    const effective = await getUserExtendedPolicy(prisma, actor.userId, settings, { strict: true });
+    return { ...effective, allowedDomainUuids: actor.apiAllowedDomainUuids.filter(uuid => isDomainAllowedForUser(uuid, effective)) };
   }
   const hasPolicyClient = Boolean(prisma.userAccessPolicy);
   const [baseCaps, globalSettings] = await Promise.all([
@@ -864,77 +874,93 @@ export async function createUserSelfMailbox(
   options: {
     readonly sqlExecutor?: SqlQueryExecutor;
     readonly lockOptions?: ProvisionLockOptions;
+    readonly api?: NonNullable<Parameters<typeof provisionMailbox>[4]>["api"];
+    readonly admit?: () => Promise<MailboxActionResult<{ uuid: string; emailAddress: string; localPart: string }> | undefined>;
   } = {},
 ): Promise<
   MailboxActionResult<{ uuid: string; emailAddress: string; localPart: string }>
 > {
-  let effectiveDomainUuid = input.domainUuid;
+  const create = async (): Promise<MailboxActionResult<{ uuid: string; emailAddress: string; localPart: string }>> => {
+    const replay = await options.admit?.();
+    if (replay) return replay;
+    let effectiveDomainUuid = input.domainUuid;
 
-  if (!actor.isAdministrator) {
-    const [capabilities, currentMailboxCount] = await Promise.all([
-      resolveActorCapabilities(
-        prisma as unknown as Pick<PrismaClient, "userAccessPolicy">,
-        actor,
-      ),
-      prisma.mailbox.count({
-        where: buildAccessibleMailboxWhere(actor),
-      }),
-    ]);
+    if (!actor.isAdministrator) {
+      const [capabilities, currentMailboxCount] = await Promise.all([
+        resolveActorCapabilities(
+          prisma as unknown as Pick<PrismaClient, "userAccessPolicy">,
+          actor,
+        ),
+        prisma.mailbox.count({
+          where: buildAccessibleMailboxWhere({ userId: actor.userId, isAdministrator: false }),
+        }),
+      ]);
 
-    const quotaCheck = canUserCreateMoreMailboxes(currentMailboxCount, {
-      canCreateMailboxes: capabilities.canCreateMailboxes !== false,
-      maxMailboxes: capabilities.maxMailboxes ?? 0,
-    });
+      const quotaCheck = canUserCreateMoreMailboxes(currentMailboxCount, {
+        canCreateMailboxes: capabilities.canCreateMailboxes !== false,
+        maxMailboxes: capabilities.maxMailboxes ?? 0,
+      });
 
-    if (!quotaCheck.allowed) {
-      return {
-        ok: false,
-        code: "validation",
-        error:
-          quotaCheck.reason === "disabled"
-            ? "Mailbox creation is disabled for your account by User Control policy."
-            : `Mailbox limit reached (${currentMailboxCount}/${capabilities.maxMailboxes}). Contact an administrator to increase your quota.`,
-      };
-    }
+      if (!quotaCheck.allowed) {
+        return {
+          ok: false,
+          code: "validation",
+          error:
+            quotaCheck.reason === "disabled"
+              ? "Mailbox creation is disabled for your account by User Control policy."
+              : `Mailbox limit reached (${currentMailboxCount}/${capabilities.maxMailboxes}). Contact an administrator to increase your quota.`,
+        };
+      }
 
-    const allowedDomainUuids = capabilities.allowedDomainUuids ?? [];
-    if (allowedDomainUuids.length > 0) {
-      if (effectiveDomainUuid) {
-        if (
-          !isDomainAllowedForUser(effectiveDomainUuid, { allowedDomainUuids })
-        ) {
-          return {
-            ok: false,
-            code: "validation",
-            error: "Selected domain is not permitted for your account.",
-          };
+      const allowedDomainUuids = capabilities.allowedDomainUuids ?? [];
+      if (actor.apiAllowedDomainUuids !== undefined && (!effectiveDomainUuid || !allowedDomainUuids.includes(effectiveDomainUuid))) {
+        return { ok: false, code: "validation", error: "Selected domain is not permitted." };
+      }
+      if (allowedDomainUuids.length > 0) {
+        if (effectiveDomainUuid) {
+          if (
+            !isDomainAllowedForUser(effectiveDomainUuid, { allowedDomainUuids })
+          ) {
+            return {
+              ok: false,
+              code: "validation",
+              error: "Selected domain is not permitted for your account.",
+            };
+          }
+        } else {
+          effectiveDomainUuid = allowedDomainUuids[0];
         }
-      } else {
-        effectiveDomainUuid = allowedDomainUuids[0];
       }
     }
-  }
 
-  return provisionMailbox(
-    prisma,
-    {
-      localPart: input.localPart,
-      domainUuid: effectiveDomainUuid,
-      assignedUserIds: actor.isAdministrator ? [] : [actor.userId.toString()],
-      allowReserved: false,
-    },
-    config,
-    {
-      actorId: actor.userId,
-      authSource: actor.authSource,
-      actorUsername: actor.username,
-      headers: actor.headers,
-      clientIp: actor.clientIp,
-      userAgent: actor.userAgent,
-      trustProxyHeaders: actor.trustProxyHeaders,
-    },
-    options,
-  );
+    return provisionMailbox(
+      prisma,
+      {
+        localPart: input.localPart,
+        domainUuid: effectiveDomainUuid,
+        assignedUserIds: actor.isAdministrator ? [] : [actor.userId.toString()],
+        allowReserved: false,
+      },
+      config,
+      {
+        actorId: actor.userId,
+        authSource: actor.authSource,
+        actorUsername: actor.username,
+        headers: actor.headers,
+        clientIp: actor.clientIp,
+        userAgent: actor.userAgent,
+        trustProxyHeaders: actor.trustProxyHeaders,
+      },
+      options,
+    );
+  };
+  if (actor.isAdministrator) return create();
+  try {
+    return await withProvisionLock(join(config.mailboxProvisionLockRoot, "user-self-create"), actor.userId.toString(), create, options.lockOptions);
+  } catch (error) {
+    if (error instanceof ProvisioningError) return { ok: false, code: error.stage === "lock" ? "lock" : "filesystem", error: error.message };
+    throw error;
+  }
 }
 
 export async function deleteUserMailbox(
@@ -1109,6 +1135,7 @@ export async function listMailboxMessagesForUser(
   const messageWhere: Record<string, unknown> = {
     mailboxId: mailbox.id,
     deletedAt: null,
+    ...(actor.apiAllowedDomainUuids === undefined ? {} : { mailbox: buildAccessibleMailboxWhere(actor) }),
     ...buildRetentionFilterClause(retentionCutoff),
   };
 
@@ -1429,6 +1456,31 @@ export async function getMessageDetailForUser(
     })),
     canDeleteMessage: capabilities.canDeleteMessages,
   };
+}
+
+// External API projection: no auto-read or counter update.
+export async function getReadOnlyMessageForApi(
+  prisma: PrismaClient, actor: UserWorkspaceActor, mailboxUuid: string, messageUuid: string,
+) {
+  if (actor.isAdministrator || actor.apiAllowedDomainUuids === undefined ||
+      !isValidUuid(mailboxUuid) || !isValidUuid(messageUuid)) return null;
+  const capabilities = await resolveActorCapabilities(prisma, actor);
+  const scopedActor = { ...actor, apiAllowedDomainUuids: capabilities.allowedDomainUuids ?? [] };
+  const cutoff = resolveActorRetentionCutoff(capabilities, false);
+  const message = await prisma.message.findFirst({
+    where: { uuid: messageUuid, deletedAt: null,
+      mailbox: buildAccessibleMailboxWhere(scopedActor, { uuid: mailboxUuid }),
+      ...buildRetentionFilterClause(cutoff) },
+    select: { uuid: true, senderName: true, senderAddress: true, recipientAddresses: true,
+      ccAddresses: true, subject: true, receivedAt: true, createdAt: true, textBody: true,
+      sanitizedHtmlBody: true, sizeBytes: true, isRead: true, hasAttachments: true },
+  });
+  if (!message || !isMessageWithinRetention(message, cutoff)) return null;
+  return { uuid: message.uuid, senderName: message.senderName, senderAddress: message.senderAddress,
+    recipientAddresses: parseAddressArray(message.recipientAddresses), ccAddresses: parseAddressArray(message.ccAddresses),
+    subject: message.subject, receivedAt: (message.receivedAt ?? message.createdAt).toISOString(),
+    textBody: message.textBody, sanitizedHtmlBody: message.sanitizedHtmlBody,
+    sizeBytes: message.sizeBytes.toString(), isRead: message.isRead, hasAttachments: message.hasAttachments };
 }
 
 export async function markMessageUnreadForUser(

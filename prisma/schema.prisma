@@ -31,6 +31,10 @@ model User {
   sessions          AppSession[]
   passwordResetToken PasswordResetToken?
   administratorProfile AdministratorProfile?
+  apiAccessGrant ApiAccessGrant?
+  apiAccessRequests ApiAccessRequest[]
+  apiUsageDays ApiUsageDay[]
+  apiCreateOperations ApiCreateOperation[]
 
   @@index([username])
   @@index([verificationStatus])
@@ -199,6 +203,7 @@ model Domain {
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   mailboxes Mailbox[]
+  apiDomainGrants ApiDomainGrant[]
 
   @@index([status])
   @@index([verificationStatus])
@@ -375,4 +380,99 @@ model SiteSeoSettings {
   updatedAt   DateTime @updatedAt @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@map("site_seo_settings")
+}
+
+model ApiAccessGrant {
+  id BigInt @id @default(autoincrement())
+  userId BigInt @unique @map("user_id")
+  status String @default("suspended") @db.VarChar(16)
+  dailyCreateLimit Int @map("daily_create_limit")
+  maxApprovedDomains Int @map("max_approved_domains")
+  requestsPerMinute Int @map("requests_per_minute")
+  version Int @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  keys ApiKey[]
+  domains ApiDomainGrant[]
+  @@unique([id, userId])
+  @@map("api_access_grants")
+}
+
+model ApiAccessRequest {
+  id String @id @default(uuid()) @db.Uuid
+  userId BigInt @map("user_id")
+  status String @default("pending") @db.VarChar(16)
+  requestedDailyLimit Int @map("requested_daily_limit")
+  requestedDomainCount Int @map("requested_domain_count")
+  requestedDomainUuids String[] @map("requested_domain_uuids") @db.Uuid
+  requestedRequestsPerMinute Int @map("requested_requests_per_minute")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  decidedById BigInt? @map("decided_by_id")
+  decidedBySource String? @map("decided_by_source") @db.VarChar(16)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, status])
+  @@map("api_access_requests")
+}
+
+model ApiKey {
+  id String @id @default(uuid()) @db.Uuid
+  grantId BigInt @map("grant_id")
+  userId BigInt @map("user_id")
+  digest String @unique @db.Char(64)
+  displayPrefix String @map("display_prefix") @db.VarChar(32)
+  scopes String[]
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(6)
+  grant ApiAccessGrant @relation(fields: [grantId, userId], references: [id, userId], onDelete: Cascade)
+  @@index([grantId, revokedAt])
+  @@map("api_keys")
+}
+
+model ApiDomainGrant {
+  grantId BigInt @map("grant_id")
+  domainId BigInt @map("domain_id")
+  grant ApiAccessGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  domain Domain @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  @@id([grantId, domainId])
+  @@index([domainId])
+  @@map("api_domain_grants")
+}
+
+model ApiUsageDay {
+  userId BigInt @map("user_id")
+  day DateTime @db.Date
+  reserved Int @default(0)
+  successful Int @default(0)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, day])
+  @@map("api_usage_days")
+}
+
+model ApiCreateOperation {
+  id String @id @default(uuid()) @db.Uuid
+  userId BigInt @map("user_id")
+  idempotencyDigest String @map("idempotency_digest") @db.Char(64)
+  payloadDigest String @map("payload_digest") @db.Char(64)
+  day DateTime @db.Date
+  status String @default("pending") @db.VarChar(16)
+  mailboxUuid String? @map("mailbox_uuid") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, idempotencyDigest])
+  @@index([userId, day, status])
+  @@map("api_create_operations")
+}
+
+model ApiRateBucket {
+  bucket String @id @db.VarChar(64)
+  windowStart DateTime @map("window_start") @db.Timestamptz(6)
+  count Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  @@index([expiresAt])
+  @@map("api_rate_buckets")
 }

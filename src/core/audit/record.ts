@@ -21,6 +21,8 @@ const SENSITIVE_AUDIT_KEY_PARTS = [
   "credential",
   "private_key",
   "privatekey",
+  "api_key",
+  "apikey",
   "message_body",
   "attachment_content",
   "contact_message",

@@ -28,7 +28,7 @@ import {
   type SqlQueryExecutor,
 } from "@/core/mailserver/pg-adapter";
 import { logger } from "@/core/server/logger";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import "server-only";
 
 export type MailboxPrismaClient = PrismaClient & PrismaRawQueryable;
@@ -335,6 +335,11 @@ export async function provisionMailbox(
   options: {
     readonly sqlExecutor?: SqlQueryExecutor;
     readonly lockOptions?: ProvisionLockOptions;
+    readonly api?: {
+      readonly requiredOwnerId: bigint;
+      readonly onCreated: (tx: Prisma.TransactionClient, mailbox: { uuid: string; emailAddress: string; localPart: string }) => Promise<void>;
+      readonly onCompensated: () => void;
+    };
   } = {},
 ): Promise<
   MailboxActionResult<{ uuid: string; emailAddress: string; localPart: string }>
@@ -534,6 +539,8 @@ export async function provisionMailbox(
         }
 
         let remoteMailboxCreated = false;
+        let remoteAttempted = false;
+        let transactionBodyCompleted = false;
         const requestedUserIds = normalizeAssignedUserIds(
           input.assignedUserIds,
         );
@@ -551,7 +558,9 @@ export async function provisionMailbox(
                 })
               : [];
           const validUserIds = validUsers.map((user) => user.id);
+          if (options.api && !validUserIds.includes(options.api.requiredOwnerId)) throw new Error("API owner unavailable");
 
+          remoteAttempted = true;
           await createMailserverMailbox(sqlExecutor, {
             localPart: pathBundle.localPart,
             email: emailAddress,
@@ -562,6 +571,10 @@ export async function provisionMailbox(
           remoteMailboxCreated = true;
 
           const created = await prisma.$transaction(async (tx) => {
+            if (options.api) {
+              const owner = await tx.user.findFirst({ where: { id: options.api.requiredOwnerId, isActive: true, verificationStatus: "verified", passwordResetRequired: false, administratorProfile: null }, select: { id: true } });
+              if (!owner) throw new Error("API owner unavailable");
+            }
             const mailbox = await tx.mailbox.create({
               data: {
                 domainId: domain.id,
@@ -584,6 +597,8 @@ export async function provisionMailbox(
               });
             }
 
+            await options.api?.onCreated(tx, mailbox);
+            transactionBodyCompleted = true;
             return mailbox;
           });
 
@@ -614,18 +629,26 @@ export async function provisionMailbox(
             message: `Mailbox ${created.emailAddress} created.`,
           };
         } catch (error) {
+          // A transaction may have committed even when the response was lost. Do not
+          // delete a potentially committed API mailbox; its durable operation is authoritative.
+          if (options.api && (transactionBodyCompleted || (remoteAttempted && !remoteMailboxCreated))) {
+            return { ok: false, code: "unavailable", error: "Mailbox result requires reconciliation." };
+          }
+          let remoteCompensated = false;
           if (remoteMailboxCreated) {
             try {
               await deleteMailserverMailbox(sqlExecutor, {
                 email: emailAddress,
               });
+              remoteCompensated = true;
             } catch {
               logger.error("mailbox_remote_rollback_failed", {
                 emailAddress,
               });
             }
           }
-          await rollbackCreatedMaildirPaths(createdPaths);
+          const filesystemFailures = await rollbackCreatedMaildirPaths(createdPaths);
+          if ((remoteCompensated || !remoteAttempted) && filesystemFailures === 0) options.api?.onCompensated();
 
           await recordAudit(prisma as unknown as AuditWriteClient, {
             actorId: resolvedActorId ?? ctx.actorId,

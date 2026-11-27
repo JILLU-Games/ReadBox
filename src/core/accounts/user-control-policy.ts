@@ -520,9 +520,10 @@ export function resetDemoUserControlSettings(): void {
 
 export async function getUserControlSettings(
   prisma?: Partial<Pick<PrismaClient, "userControlSettings">> | null,
-  options?: GovernanceRuntimeOptions,
+  options?: GovernanceRuntimeOptions & { readonly strict?: boolean },
 ): Promise<UserControlSettingsShape> {
   if (!prisma?.userControlSettings) {
+    if (options?.strict) throw new Error("API policy database unavailable");
     return isDemoGovernanceFallbackAllowed(options)
       ? getDemoUserControlSettings()
       : DEFAULT_USER_CONTROL_SETTINGS;
@@ -535,6 +536,7 @@ export async function getUserControlSettings(
     if (!row) {
       return DEFAULT_USER_CONTROL_SETTINGS;
     }
+    if (options?.strict && (!Array.isArray(row.allowedDomainUuids) || row.allowedDomainUuids.some(value => typeof value !== "string" || !/^[0-9a-f-]{36}$/i.test(value)))) throw new Error("Invalid API domain policy");
     return normalizeUserControlSettings({
       signupEnabled: row.signupEnabled,
       firstNameRequirement: row.firstNameRequirement as FieldRequirementMode,
@@ -555,6 +557,7 @@ export async function getUserControlSettings(
       autoDeleteDays: row.autoDeleteDays,
     });
   } catch (error) {
+    if (options?.strict) throw error;
     logger.warn("user_control_settings_load_failed", {
       reason: error instanceof Error ? error.name : "unknown_error",
     });
@@ -686,10 +689,12 @@ export async function getUserExtendedPolicy(
   prisma: Partial<Pick<PrismaClient, "userAccessPolicy">> | null,
   rawUserId: string | bigint,
   globalSettings: UserControlSettingsShape = DEFAULT_USER_CONTROL_SETTINGS,
+  options: { readonly strict?: boolean } = {},
 ): Promise<ExtendedUserAccessPolicyShape> {
   const userIdStr = rawUserId.toString();
 
   if (!prisma?.userAccessPolicy) {
+    if (options.strict) throw new Error("API policy database unavailable");
     const demoPolicy = getDemoUserAccessPolicy(userIdStr);
     return resolveEffectiveUserPolicy(globalSettings, demoPolicy);
   }
@@ -701,9 +706,11 @@ export async function getUserExtendedPolicy(
       where: { userId: numericId },
     });
     if (!row) {
+      if (options.strict) return resolveEffectiveUserPolicy(globalSettings, null);
       const demoPolicy = getDemoUserAccessPolicy(userIdStr);
       return resolveEffectiveUserPolicy(globalSettings, demoPolicy);
     }
+    if (options.strict && (!Array.isArray(row.allowedDomainUuids) || row.allowedDomainUuids.some(value => typeof value !== "string" || !/^[0-9a-f-]{36}$/i.test(value)))) throw new Error("Invalid API domain policy");
     return resolveEffectiveUserPolicy(globalSettings, {
       canCreateMailboxes: row.canCreateMailboxes,
       canDeleteMessages: row.canDeleteMessages,
@@ -715,7 +722,8 @@ export async function getUserExtendedPolicy(
       autoDeleteEnabled: row.autoDeleteEnabled,
       autoDeleteDays: row.autoDeleteDays,
     });
-  } catch {
+  } catch (error) {
+    if (options.strict) throw error;
     const demoPolicy = getDemoUserAccessPolicy(userIdStr);
     return resolveEffectiveUserPolicy(globalSettings, demoPolicy);
   }
