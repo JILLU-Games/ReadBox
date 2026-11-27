@@ -1,6 +1,6 @@
 # User Email API — development index
 
-Planning status: 0/2 phases implemented; first EMAIL-API-01 awaits approval. Source proof and exact allowed paths below. No application change during planning.
+Current status: EMAIL-API-01 and EMAIL-API-02 CLOSED (2/2); VPS-UPDATE-01 and EMAIL-API-DOCS-01 CLOSED. Historical planning documents retain their original scopes, not current status. Read [current baseline](../020-CURRENT-FORENSIC-BASELINE-FREEZE-2026-11-27.md). Full authenticated live API lifecycle not independently verified; formal release NO-GO.
 - [000-BASELINE-FREEZE-AND-SCOPE.md](000-BASELINE-FREEZE-AND-SCOPE.md)
 - [001-FORENSIC-AUDIT-AND-PRODUCTION-GAPS.md](001-FORENSIC-AUDIT-AND-PRODUCTION-GAPS.md)
 - [002-TWO-PHASE-ROADMAP-AND-SCOPE-LOCK.md](002-TWO-PHASE-ROADMAP-AND-SCOPE-LOCK.md)
@@ -10,4 +10,4 @@ Planning status: 0/2 phases implemented; first EMAIL-API-01 awaits approval. Sou
 - [006-VERIFICATION-AND-ACCEPTANCE-GATES.md](006-VERIFICATION-AND-ACCEPTANCE-GATES.md)
 - [007-EXACT-PATCH-MAP-AND-API-CONTRACT.md](007-EXACT-PATCH-MAP-AND-API-CONTRACT.md)
 - [008-RECOVERY-SECURITY-AND-PUBLICATION-CONTRACT.md](008-RECOVERY-SECURITY-AND-PUBLICATION-CONTRACT.md)
-Historical [source-only report](../001-USER-EMAIL-API-SOURCE-AUDIT.md) preserved. Read 000 → 001 → 002 → 007/008 → 006 before approval; update 003–006 only on implementation evidence. R06 original release remains NO-GO.
+Historical [source-only report](../001-USER-EMAIL-API-SOURCE-AUDIT.md) preserved. Read current freeze first, then relevant historical scope/contract and actual source. Update 003–006 only on newly approved implementation evidence. R06 original release remains NO-GO.

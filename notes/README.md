@@ -1,12 +1,10 @@
 # ReadBox — active audit notes
 
-Current feature audit: [User Email API — source-only forensic audit](001-USER-EMAIL-API-SOURCE-AUDIT.md). [Two-phase exact development roadmap and evidence index](email-api/README.md). Planning only; no implementation authorized.
+## Current authoritative freeze
 
-Inspected CI-accepted development SHA: `95831b8eede7a33b5d22e1686403b6d91c82cac2`; tree `4000a0986c5dadfa2536a7877f7f946bccdf430c`. Published main and two dedicated backups remain `501e03a759eec428fd59c0a46c0755673bbde6fd`; combined R06 closure pending. Formal production release NO-GO.
+Read [020 — current forensic baseline](020-CURRENT-FORENSIC-BASELINE-FREEZE-2026-11-27.md) before any new work. Immutable inspected input d18ce22dbecabc5288b70a51e1400322663999fa, tree 16f99c23481ad23f8f6ab5a9f27426d43c9e6487; 3/3 exact parity at input. Freeze publication advances HEAD through notes only; verify successor SHA/tree and fixed backup refs before next phase. VPS last observed at 9c3358b8880375e499b4572e0194ba0500bbde94; no redeployment for docs.
 
-## User Email API planning
-
-[000–008 evidence and exact phase Scope Locks](email-api/README.md). Current implementation 0/2; next EMAIL-API-01 awaiting explicit approval. Old source-only report remains historical evidence.
+EMAIL-API-01/02 2/2 CLOSED, VPS-UPDATE-01 and EMAIL-API-DOCS-01 CLOSED. [Email API evidence index](email-api/README.md). Formal production NO-GO, seven OPEN findings and 17 unsigned gates. No next phase authorized.
 
 ## Audit discipline
 Audit only the user-named feature/module, pin actual source SHA, inspect real source blocks and provide exact paths/line links. Distinguish observed behavior, missing capability, proposed requirement and unverified runtime risk. Do not write implementation plans prematurely or implement without approval. Preserve existing features, auth, schema and live data.

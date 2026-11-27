@@ -102,3 +102,8 @@ Previously verified GitHub CI: 167 unit/contract + 70 UI tests, `npm ci`, schema
 ## 2026-11-27 — New immutable current forensic source freeze pointer
 
 The dated 2026-11-17/19 SHA, scope and implementation excerpts in this file are preserved as historical evidence. The new, evidence-bounded snapshot is [notes/019-CURRENT-FORENSIC-BASELINE-FREEZE-2026-11-27.md](019-CURRENT-FORENSIC-BASELINE-FREEZE-2026-11-27.md), inspected input SHA `acad87d05768f4b61b06d91d904ec6a9f595d073`, tree `33c503a52ab1fff77335f541345b593048a7aab7`. Publishing that snapshot moves branch HEAD through a notes-only successor: independently verify the successor and all 3 fixed refs before further work; it is **not a VPS deployment**. Historical 32 RB findings and 17 RG gate definitions remain unchanged, formal R-06 NO-GO.
+
+
+## Post-Email-API current freeze pointer — 2026-11-27 UTC
+
+Read [020 — current forensic baseline](020-CURRENT-FORENSIC-BASELINE-FREEZE-2026-11-27.md). Immutable input d18ce22dbecabc5288b70a51e1400322663999fa, tree 16f99c23481ad23f8f6ab5a9f27426d43c9e6487, fresh 3/3 parity. Last operator-observed VPS 9c3358b8880375e499b4572e0194ba0500bbde94; latest CI source 649522bbd9eff5e989c14363a052acf00559ec50. Older records preserved. Publication advances HEAD through notes only; obtain actual successor SHA/tree externally. Formal R-06 NO-GO; no new implementation authorized.
