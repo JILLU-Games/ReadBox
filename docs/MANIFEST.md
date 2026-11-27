@@ -41,6 +41,20 @@
 | [Glossary](reference/glossary.md) | Consistent terms and vocabulary |
 | [Coverage and verification](reference/coverage-and-verification.md) | Audit scope, exclusions, unresolved claims |
 
+## Email API additions (9c3358b8880375e499b4572e0194ba0500bbde94)
+
+- [User setup](users/features/email-api.md)
+- [Existing API entry](USER-EMAIL-API.md)
+- [index.md](dev/email-api/index.md)
+- [quickstart.md](dev/email-api/quickstart.md)
+- [authentication.md](dev/email-api/authentication.md)
+- [endpoints.md](dev/email-api/endpoints.md)
+- [integration-examples.md](dev/email-api/integration-examples.md)
+- [errors-and-limits.md](dev/email-api/errors-and-limits.md)
+- [testing-guide.md](dev/email-api/testing-guide.md)
+- [openapi.yaml](dev/email-api/openapi.yaml)
+- [postman-collection.json](dev/email-api/postman-collection.json)
+
 ## Retained specialized runbooks and evidence
 
 The following **existing** documents remain for traceable, topic-specific contracts; the up-to-date navigation above takes precedence for current product behavior: [Domain automation](DOMAIN-AUTOMATION.md), [DKIM DNS](DKIM-DNS.md), [DKIM escrow](DKIM-ESCROW.md), [Admin system update](ADMIN-SYSTEM-UPDATE.md), [Quick install and first admin](QUICK-INSTALL-AND-FIRST-ADMIN.md), [Release governance](RELEASE-GOVERNANCE.md), [Production acceptance](PRODUCTION-ACCEPTANCE-RUNBOOK.md), [Third-party provenance](THIRD-PARTY-PROVENANCE.md) and [Production release baseline](PRODUCTION-RELEASE-BASELINE.md).

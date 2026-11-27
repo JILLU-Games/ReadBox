@@ -1,0 +1,135 @@
+{
+  "info": {
+    "name": "ReadBox Email API v1",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Set authorized HTTPS base and local secret. GET first; execute create manually only with approval. No auto writes."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiKey}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://readbox.example.test/api/v1"
+    },
+    {
+      "key": "apiKey",
+      "value": ""
+    },
+    {
+      "key": "domainUuid",
+      "value": ""
+    },
+    {
+      "key": "mailboxUuid",
+      "value": ""
+    },
+    {
+      "key": "messageUuid",
+      "value": ""
+    },
+    {
+      "key": "localPart",
+      "value": "sample"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": "sample-create-001"
+    },
+    {
+      "key": "page",
+      "value": "1"
+    },
+    {
+      "key": "pageSize",
+      "value": "25"
+    }
+  ],
+  "item": [
+    {
+      "name": "List approved domains",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/domains",
+        "description": "Required scope: domains:read",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "List mailboxes",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/mailboxes?page={{page}}&pageSize={{pageSize}}",
+        "description": "Required scope: mailboxes:read",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "Create or replay mailbox",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/mailboxes",
+        "description": "Required scope: mailboxes:create. Manual write; fresh idempotency key for a new operation, same key/payload for retries.",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idempotencyKey}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"domainUuid\":\"{{domainUuid}}\",\"localPart\":\"{{localPart}}\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "List received messages",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/mailboxes/{{mailboxUuid}}/messages?page={{page}}&pageSize={{pageSize}}",
+        "description": "Required scope: messages:read",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "Read a message",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/mailboxes/{{mailboxUuid}}/messages/{{messageUuid}}",
+        "description": "Required scope: messages:read",
+        "header": []
+      },
+      "response": []
+    },
+    {
+      "name": "Get usage",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/usage",
+        "description": "Required scope: usage:read",
+        "header": []
+      },
+      "response": []
+    }
+  ]
+}

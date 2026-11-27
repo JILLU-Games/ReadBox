@@ -5,7 +5,7 @@ order: 40
 draft: false
 ---
 
-ReadBox uses **Next.js App Router** HTTP route handlers **and** colocated server actions. A route shown below is a real source file; this is an internal application API, **not** a separately versioned public SDK. Do not assume unspecified JSON properties or authorization outside the listed contracts.
+ReadBox uses **Next.js App Router** HTTP route handlers **and** colocated server actions. A route shown below is a real source file; most routes are internal/session-scoped; the versioned external Email API is separately documented below (not a public admin API or SDK). Do not assume unspecified JSON properties or authorization outside the listed contracts.
 
 ## Public or authenticated HTTP handlers
 
@@ -36,6 +36,19 @@ ReadBox uses **Next.js App Router** HTTP route handlers **and** colocated server
 
 **Security contract:** Many admin endpoints deliberately return **404** rather than reveal an unauthorized resource. Mutating DKIM endpoint refuses cross-origin requests with **403**, non-JSON with **415**, malformed input with **400**, and certain binding conflicts with **409**. JSON HTTP responses are not a commitment to stable external versioning.
 
+## External Email API v1
+
+| Method | Route | Scope |
+|---|---|---|
+| GET | `/api/v1/domains` | domains:read |
+| GET | `/api/v1/mailboxes` | mailboxes:read |
+| POST | `/api/v1/mailboxes` | mailboxes:create |
+| GET | `/api/v1/mailboxes/{mailboxUuid}/messages` | messages:read |
+| GET | `/api/v1/mailboxes/{mailboxUuid}/messages/{messageUuid}` | messages:read |
+| GET | `/api/v1/usage` | usage:read |
+
+HTTPS Bearer key, approved grant and existing policy mandatory. [Detailed contract](email-api/endpoints.md). User/admin actions at /users/api and /vcon/api are protected server actions, not public RPC endpoints.
+
 ## Server actions, not public HTTP RPC endpoints
 
 The following `actions.ts` modules are imported by protected pages/components and enforce session scope:
@@ -61,6 +74,6 @@ GET /health/live HTTP/1.1
 Host: localhost:3000
 ```
 
-Expected successful body: `{"status":"live"}`. For authenticated APIs, use the product's existing browser/session flow; this documentation does not introduce a new bearer-token API.
+Expected successful body: `{"status":"live"}`. For session-scoped routes use existing browser/session flow; for /api/v1 use the issued Bearer key. [Email API guide](email-api/index.md).
 
 Source: `src/app/api/**/route.ts`, protected server action modules, `src/core/auth/route-guards.ts`.

@@ -16,6 +16,7 @@ Start with [Getting started](getting-started.md). For an authorized new server, 
 
 - [Domains, Manual Mode and DNS verification](features/domains-and-dns.md)
 - [Mailboxes, team inboxes, HTML and attachments](features/mailboxes-and-inbox.md)
+- [Email API access and keys](features/email-api.md)
 - [Users, permissions, login, sessions and audit](features/admin-and-accounts.md)
 - [Encrypted backups, Cloudflare R2 and restore](features/backup-and-restore.md)
 - [Operations, worker maintenance and system updates](features/operations-and-update.md)

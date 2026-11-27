@@ -16,6 +16,7 @@ This is the technical guide to the **active** Next.js 16 / Prisma / PostgreSQL i
 | Directory/module ownership and legacy boundary | [Codebase structure](codebase-structure.md) |
 | Local Node/PostgreSQL developer commands | [Local setup](local-setup.md) |
 | HTTP routes and Next.js server actions | [API reference](api-reference.md) |
+| External Email API v1 | [Email API](email-api/index.md) |
 | Prisma entities and mailserver SQL schema | [Database schema](database-schema.md) |
 | Auth, sessions, filesystem, R2 and HTTP trust boundaries | [Security](security.md) |
 | Docker/host update, packaging, release constraints | [Build and deployment](building-packaging.md) |

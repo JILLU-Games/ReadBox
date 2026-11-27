@@ -4,6 +4,8 @@
 
 **Audited source baseline:** `vibtoolshq/ReadBox@488f565a21f4434ed5a066c5d46794637520ddec` (2026-11-20). This is a documentation-only successor of the operator-deployed executable baseline `9c3d99d4...`. No release tag or new deployment is implied by this documentation.
 
+**Email API update:** source 9c3358b8880375e499b4572e0194ba0500bbde94; operator VPS upgrade accepted. Earlier general-guide baseline above is historical. [Developer Email API](dev/email-api/index.md) · [User setup](users/features/email-api.md). Stable release remains NO-GO.
+
 ## Start here
 
 | Reader | Recommended starting point |

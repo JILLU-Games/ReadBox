@@ -1,5 +1,7 @@
 # ReadBox Email API — v1
 
+Expanded reference: [Developer guide](dev/email-api/index.md), [exact endpoints](dev/email-api/endpoints.md), [examples](dev/email-api/integration-examples.md), [OpenAPI](dev/email-api/openapi.yaml), [Postman](dev/email-api/postman-collection.json), [user setup](users/features/email-api.md). This existing entry remains compatible.
+
 The user Email API is a **receive/read and mailbox-management** API. It is not SMTP sending, bulk mail, raw MIME download, attachment download or an administrative API. Availability depends on administrator approval, current user policy, domain verification and the deployment's HTTPS/database configuration. CI acceptance does not authorize production exposure.
 
 ## Access and keys
