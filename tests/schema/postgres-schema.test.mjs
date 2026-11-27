@@ -87,6 +87,51 @@ test("schema defines stable identifiers, relationships, deletion actions, and so
   assert.match(initialMigration, /django sessions are invalidated/i);
 });
 
+// Preserve the applied migration history without treating a historical migration
+// as the permanent latest migration. New migrations may follow this prefix.
+const requiredMigrationHistory = [
+  "20261017000000_initial_application_schema",
+  "20261017190000_local_auth_reset",
+  "20261018120000_administrator_profiles",
+  "20261115000000_mailserver_schema_and_roles",
+  "20261116000000_phase1_admin_reset_and_security",
+  "20261116010000_phase2_user_access_policy_inheritance",
+  "20261117010000_postfix_login_identity",
+  "20261120000000_seo01_site_seo_settings",
+];
+
+function assertMigrationHistory(migrationDirectories) {
+  assert.deepEqual(
+    migrationDirectories.slice(0, requiredMigrationHistory.length),
+    requiredMigrationHistory,
+    "Required migration history must remain present and in chronological order",
+  );
+}
+
+test("migration history permits later additive migrations and rejects missing or reordered history", () => {
+  assert.doesNotThrow(() => assertMigrationHistory([...requiredMigrationHistory]));
+  assert.doesNotThrow(() =>
+    assertMigrationHistory([
+      ...requiredMigrationHistory,
+      "20261128000000_future_additive_fixture",
+    ]),
+  );
+  for (const required of requiredMigrationHistory) {
+    assert.throws(
+      () => assertMigrationHistory(requiredMigrationHistory.filter((name) => name !== required)),
+      { code: "ERR_ASSERTION" },
+      `Missing migration must fail: ${required}`,
+    );
+  }
+  const reordered = [...requiredMigrationHistory];
+  [reordered[3], reordered[6]] = [reordered[6], reordered[3]];
+  assert.throws(() => assertMigrationHistory(reordered), { code: "ERR_ASSERTION" });
+  assert.throws(
+    () => assertMigrationHistory(["20261114000000_backdated_fixture", ...requiredMigrationHistory]),
+    { code: "ERR_ASSERTION" },
+  );
+});
+
 test("administrator profile is a unique linked identity with no automatic promotion", () => {
   assert.match(prismaSchema, /administratorProfile\s+AdministratorProfile\?/);
   assert.match(prismaSchema, /model AdministratorProfile\s*\{/);
@@ -121,13 +166,7 @@ test("administrator profile is a unique linked identity with no automatic promot
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  assert.ok(
-    migrationDirectories.includes("20261115000000_mailserver_schema_and_roles"),
-  );
-  assert.equal(
-    migrationDirectories.at(-1),
-    "20261117010000_postfix_login_identity",
-  );
+  assertMigrationHistory(migrationDirectories);
   const phase1Migration = readFileSync(
     resolve(
       workspaceRoot,
