@@ -1,0 +1,20 @@
+# 006 — Feature acceptance matrix, independent of original R06 17 gates
+
+All new tests NOT RUN. One scoped disposable CI per completed phase. Guarded PostgreSQL 16 target: existing scripts/testing/postgres-target.ts verifies loopback dedicated compose project/label/tmpfs/credentials, scripts/testing/postgres-integration.ts runs migrate deploy twice and authenticates integration target. No production target, no real secrets. Reuse existing test harness; prove every destructive fixture scoped to synthetic rows/project. CI Node 22 locked npm ci, db validate, typecheck, scoped lint, build, npm audit --omit=dev --audit-level=moderate. No old assertions weakened. Existing R06 lint exceptions remain documented; do not broaden ignore.
+
+| Gate | Phase | Required evidence |
+|---|---|---|
+| EA-01 migration | 01 | 8 original SQL blobs identical, one additive migration, migrate twice, upgrade pre-API fixture, constraints/FKs/unique/index/default-deny and no seeded grants |
+| EA-02 key auth | 01 | Missing/malformed/expired/revoked, wrong scope, disabled/unverified/reset-required/administrator, demo/no DB, grant change, multiple keys, hash-only, constant-time digest compare, no leak |
+| EA-03 domain | 01 | Active+verified & effective user policy & API domain intersection, explicit domain required, empty grant denies, domain disabled/revoked, no DNS mutation |
+| EA-04 mailbox | 01 | Existing owner/member, reserved names, duplicate/case, existing cap and canCreate, filesystem/mailserver/DB compensation, no unassigned result on owner disappearance |
+| EA-05 concurrency | 01 | Real PG parallel different-address API creates over daily cap across keys, rate window, UTC rollover, same/different idempotency payload, crash/uncertain compensation and retry, UI+API shared self-create cap |
+| EA-06 messages | 01 | Foreign mailbox/message UUID 404, deleted/retained-out/mismatched mailbox 404, domain removed, list pagination, sanitized output, read-only GET leaves isRead/counters and browser auto-read unchanged |
+| EA-07 API contract | 01 | HTTP auth/error/no-store/method/body/size, invalid attempt throttling and bounded storage, no raw secret/path, response fields and BigInt safe |
+| EA-08 regression | 01/02 | Existing auth, mailbox, message, schema and readiness tests pass; UI tests and build; dependency audit zero blocking; exact patch audit |
+| EA-09 management | 02 | User session request/status/key lifecycle, admin approve/deny/direct grant/edit/revoke, regular user cannot manage others, actor identity, transactional audit, stale request races, revoke immediate next request |
+| EA-10 UI | 02 | User/admin pages, existing navigation and responsive behavior, one-time key disclosure, safe usage/limits, unauthorized access and error handling, no existing UI removal |
+| EA-11 recovery | 02 | New encrypted dump includes synthetic API tables; successful restore cannot revive revoked key; old pre-API snapshot restores safely or blocks feature acceptance (no silent loss); injected failure rolls back exactly; no raw keys in archive; original R05 DB/Maildir/queue/UID/ACL/tamper asserts retained |
+| EA-12 final | 02 | curl/Node/Python HTTP-compatible client test on disposable endpoint (not public live), correct docs, tested SHA vs closure notes-only diff, non-force 3/3 same SHA/tree, Drive memory evidence |
+
+Phase01 use existing tests/schema/postgres-schema.test.mjs, tests/admin/phase3-domains-mailboxes.test.ts, tests/messages/phase5-users-workspace.test.ts, tests/admin/phase6-settings-update-health.test.ts, tests/audit/record-and-policy.test.ts, auth regressions plus new tests/email-api/* exact list. Phase02 reruns necessary new integrated behavior and existing UI/regression in one consolidated CI; no manual repeated unchanged CI loops. Existing R05 rehearsal runs only in disposable Compose. Store sanitized artifact/status, exact CI job/run, no secrets or mail contents. A new failure outside allowlist means BLOCKED, no publish. Production release still requires separate seven open original findings, independent 17-gate evidence and explicit approval.

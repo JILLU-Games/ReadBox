@@ -1,8 +1,12 @@
 # ReadBox — active audit notes
 
-Current feature audit: [User Email API — source-only forensic audit](001-USER-EMAIL-API-SOURCE-AUDIT.md). No implementation plan or code changes authorized by this report.
+Current feature audit: [User Email API — source-only forensic audit](001-USER-EMAIL-API-SOURCE-AUDIT.md). [Two-phase exact development roadmap and evidence index](email-api/README.md). Planning only; no implementation authorized.
 
 Inspected CI-accepted development SHA: `95831b8eede7a33b5d22e1686403b6d91c82cac2`; tree `4000a0986c5dadfa2536a7877f7f946bccdf430c`. Published main and two dedicated backups remain `501e03a759eec428fd59c0a46c0755673bbde6fd`; combined R06 closure pending. Formal production release NO-GO.
+
+## User Email API planning
+
+[000–008 evidence and exact phase Scope Locks](email-api/README.md). Current implementation 0/2; next EMAIL-API-01 awaiting explicit approval. Old source-only report remains historical evidence.
 
 ## Audit discipline
 Audit only the user-named feature/module, pin actual source SHA, inspect real source blocks and provide exact paths/line links. Distinguish observed behavior, missing capability, proposed requirement and unverified runtime risk. Do not write implementation plans prematurely or implement without approval. Preserve existing features, auth, schema and live data.
