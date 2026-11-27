@@ -5,7 +5,7 @@ import { EmailApiConsole } from "@/components/users/email-api-console";
 import type { EmailApiView } from "@/app/(workspace)/users/api/actions";
 
 const domain = { uuid: "11111111-1111-4111-8111-111111111111", name: "example.test" };
-const keyId = "22222222-2222-4222-8222-222222222222";
+const keyId = "22222222-2222-4222-8222-222222222222" as const;
 const view: EmailApiView = {
   grant: { id: "1", status: "active", dailyCreateLimit: 5, maxApprovedDomains: 1, requestsPerMinute: 60, version: 1,
     domains: [{ domain }], keys: [{ id: keyId, displayPrefix: "rb_live_fixture", scopes: ["usage:read"], createdAt: new Date("2026-11-27"), expiresAt: new Date("2026-12-27"), revokedAt: null, lastUsedAt: null }] },

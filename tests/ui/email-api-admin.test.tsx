@@ -16,7 +16,7 @@ describe("admin Email API console", () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
   it("approves or denies explicit requests without exposing key issuance", async () => {
     const user = userEvent.setup();
-    const decideAction = vi.fn(async () => ({ ok: true as const, data: { id: requestId, status: "approved" } }));
+    const decideAction = vi.fn(async () => ({ ok: true as const, data: { id: requestId, status: "approved" as const } }));
     const configureAction = vi.fn();
     const loadAction = vi.fn(async () => ({ ok: true as const, data: view }));
     render(<EmailApiManagementConsole initial={{ ok: true, data: view }} {...{ decideAction, configureAction, loadAction }} disableAction={vi.fn()} revokeAction={vi.fn()} />);

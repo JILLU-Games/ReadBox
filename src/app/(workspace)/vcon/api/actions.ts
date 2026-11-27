@@ -19,7 +19,7 @@ export type EmailApiAdminView = {
 function numericId(raw: unknown) {
   if (typeof raw !== "string" || !/^[1-9]\d{0,18}$/.test(raw)) throw invalidInput();
   const id = BigInt(raw);
-  if (id > 9223372036854775807n) throw invalidInput();
+  if (id > BigInt("9223372036854775807")) throw invalidInput();
   return id;
 }
 
