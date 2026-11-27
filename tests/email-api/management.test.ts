@@ -6,11 +6,61 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { verifyAuthTestTarget } from "../../scripts/testing/postgres-target";
+
+const negativeCases = ["demo", "bypass", "missing-db", "auth-disabled"] as const;
+type NegativeCase = (typeof negativeCases)[number];
+
+async function verifyNegativeEnvironment(kind: NegativeCase) {
+  // This child receives only the parent's synthetic input and disposable target.
+  // Reverify the container before loading the real application configuration.
+  const databaseUrl = process.env.DATABASE_URL;
+  assert.ok(databaseUrl === undefined || databaseUrl === process.env.AUTH_TEST_DATABASE_URL,
+    "negative child must not use another database");
+  delete process.env.DATABASE_URL;
+  try { await verifyAuthTestTarget(); }
+  finally { if (databaseUrl !== undefined) process.env.DATABASE_URL = databaseUrl; }
+
+  const input = JSON.parse(process.env.READBOX_EMAIL_API_NEGATIVE_INPUT ?? "{}");
+  assert.match(input.userId, /^[1-9]\d{0,18}$/);
+  let sessionCalls = 0;
+  const requireSession = async () => {
+    sessionCalls++;
+    return { id: input.userId, authSource: "user_table", isAdministrator: false };
+  };
+  mock.module(new URL("../../src/core/auth/route-guards.ts", import.meta.url).href, {
+    namedExports: { requireWorkspaceUser: requireSession, requireAdminUser: requireSession },
+  });
+  mock.module("next/cache", { namedExports: { revalidatePath: () => undefined } });
+  try {
+    const { env } = await import("@/config/env");
+    const relative = await import("../../src/config/env");
+    assert.ok(env === relative.env && Object.isFrozen(env), "real configuration module identity");
+    assert.equal(env.nodeEnv, "test");
+    assert.equal(env.devAuthMode, kind === "demo" || kind === "bypass" ? kind : "off");
+    assert.equal(env.authEnabled, kind !== "auth-disabled");
+    assert.ok(env.databaseUrl === (kind === "missing-db" ? undefined : process.env.AUTH_TEST_DATABASE_URL),
+      "negative child parsed the expected database configuration");
+    const { requestUserEmailApi } = await import("@/app/(workspace)/users/api/actions");
+    const result = await requestUserEmailApi(input.limits);
+    assert.equal(sessionCalls, 1, "real action must reach the synthetic session boundary");
+    assert.equal(result.ok, false);
+    assert.ok(!result.ok && result.code === "unavailable", "configuration denial");
+    console.log("EMAIL_API_02_ENV_NEGATIVE_PASS " + kind);
+  } finally { mock.restoreAll(); }
+}
 
 test("guarded management actions: session ownership, approval, key lifecycle and real HTTP client", { timeout: 150000 }, async () => {
   assert.equal(process.env.GITHUB_ACTIONS, "true");
   assert.equal(process.env.GITHUB_REPOSITORY, "vibtoolshq/ReadBox");
+  const negativeCase = process.env.READBOX_EMAIL_API_NEGATIVE_CASE;
+  if (negativeCase !== undefined) {
+    const kind = negativeCases.find(value => value === negativeCase);
+    assert.ok(kind, "known negative environment case");
+    await verifyNegativeEnvironment(kind);
+    return;
+  }
   const target = await verifyAuthTestTarget({ requireEmpty: true });
   const migration = spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], {
     env: { ...process.env, DATABASE_URL: target.connectionString }, stdio: "ignore",
@@ -25,15 +75,8 @@ test("guarded management actions: session ownership, approval, key lifecycle and
   });
   let session: { id: string; authSource: "user_table" | "admin_table"; isAdministrator: boolean } | null = null;
   const requireSession = async () => { if (!session) throw new Error("Synthetic anonymous session"); return session; };
-  // Parse the guarded disposable environment normally, but keep a mutable
-  // test-local copy for the four negative configuration cases.
-  const { parseEnvironment } = await import("@/config/env-schema");
-  const fixture = { ...parseEnvironment(process.env) };
-  mock.module(new URL("../../src/config/env.ts", import.meta.url).href, {
-    namedExports: { env: fixture },
-  });
-  // Real DB and access services; only configuration, session and Next cache
-  // are replaced in-process. The separate HTTP process uses the real app runtime.
+  // Real DB, immutable configuration and access services; only the session
+  // boundary and Next cache are replaced in-process.
   mock.module(new URL("../../src/core/auth/route-guards.ts", import.meta.url).href, {
     namedExports: { requireWorkspaceUser: requireSession, requireAdminUser: requireSession },
   });
@@ -59,11 +102,29 @@ test("guarded management actions: session ownership, approval, key lifecycle and
     assert.equal((await adminActions.loadAdminEmailApi()).ok, false);
     asUser(user.id);
     assert.equal((await adminActions.configureAdminEmailApi(String(other.id), limits)).ok, false);
-    for (const setting of [{ devAuthMode: "demo" }, { devAuthMode: "bypass" }, { databaseUrl: undefined }, { authEnabled: false }]) {
-      const original = { devAuthMode: env.devAuthMode, databaseUrl: env.databaseUrl, authEnabled: env.authEnabled };
-      Object.assign(env, setting);
-      try { assert.equal((await userActions.requestUserEmailApi(limits)).ok, false); }
-      finally { Object.assign(env, original); }
+    assert.ok(Object.isFrozen(env) && env === (await import("../../src/config/env")).env,
+      "parent uses the real immutable configuration");
+    for (const kind of negativeCases) {
+      const childEnv: NodeJS.ProcessEnv = { ...process.env,
+        READBOX_EMAIL_API_NEGATIVE_CASE: kind,
+        READBOX_EMAIL_API_NEGATIVE_INPUT: JSON.stringify({ userId: String(user.id), limits }),
+      };
+      delete childEnv.NODE_TEST_CONTEXT;
+      if (kind === "demo" || kind === "bypass") childEnv.DEV_AUTH_MODE = kind;
+      if (kind === "missing-db") delete childEnv.DATABASE_URL;
+      if (kind === "auth-disabled") childEnv.AUTH_ENABLED = "false";
+      const child = spawnSync(process.execPath, [
+        "--experimental-test-module-mocks", "--conditions=react-server", "--import", "tsx",
+        "--test", fileURLToPath(import.meta.url),
+      ], { env: childEnv, encoding: "utf8", timeout: 15000, maxBuffer: 1024 * 1024 });
+      assert.equal(child.status, 0, "isolated environment case failed: " + kind);
+      assert.ok(child.stdout.includes("EMAIL_API_02_ENV_NEGATIVE_PASS " + kind),
+        "missing child acceptance marker: " + kind);
+      assert.ok(env.databaseUrl === target.connectionString && env.authEnabled && env.devAuthMode === "off",
+        "parent configuration remains unchanged");
+      assert.ok(process.env.DATABASE_URL === target.connectionString && process.env.AUTH_ENABLED === "true"
+        && process.env.DEV_AUTH_MODE === "off", "parent process environment remains unchanged");
+      console.log("EMAIL_API_02_ENV_NEGATIVE_PASS " + kind);
     }
     assert.equal(await db.apiAccessRequest.count(), 0);
     assert.equal((await userActions.issueUserEmailApiKey(keyInput)).ok, false);
