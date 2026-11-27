@@ -24,3 +24,9 @@ test("API service cannot be called with a different scope or administrator proje
  await assert.rejects(createApiMailbox({} as never,id,{domainUuid:"x",localPart:"x"},"x",{} as never),{status:403});
  assert.equal(await getReadOnlyMessageForApi({} as never,{userId:BigInt(1),isAdministrator:true,apiAllowedDomainUuids:[]},generateApiKey().id,generateApiKey().id),null);
 });
+
+test("API pagination and mailbox validation retain strict boundary for large and repeated inputs",()=>{
+ for(const query of ["page=1000000","pageSize=001","pageSize=1&pageSize=2","page=0","pageSize=0"])assert.throws(()=>parsePagination(new URL("https://example.test/?"+query)),ApiError);
+ const domainUuid=generateApiKey().id;
+ for(const localPart of ["a".repeat(65),"a..b","a/b","postmaster","abuse"])assert.throws(()=>parseMailboxInput({domainUuid,localPart}),ApiError);
+});

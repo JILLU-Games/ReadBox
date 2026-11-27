@@ -1,6 +1,12 @@
 import { config as loadEnv } from "dotenv";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
+import { mkdtemp, mkdir, cp, readdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { verifyAuthTestTarget } from "./postgres-target";
 
 function safeTestSummary(output: string): string[] {
@@ -32,12 +38,12 @@ function safeTestSummary(output: string): string[] {
 
   const sourceLocation = [...lines, ...errorBlock]
     .map((line) =>
-      line.match(/at .*database-flow\.test\.ts:(\d+):(\d+)/)?.slice(1),
+      line.match(/at .*(database-flow\.test\.ts|email-api\/postgres\.test\.ts):(\d+):(\d+)/)?.slice(1),
     )
     .find((location) => location !== undefined);
   if (sourceLocation) {
     summary.push(
-      `Integration source location: database-flow.test.ts:${sourceLocation[0]}:${sourceLocation[1]}`,
+      `Integration source location: ${sourceLocation[0]}:${sourceLocation[1]}:${sourceLocation[2]}`,
     );
   }
 
@@ -87,6 +93,53 @@ async function main(): Promise<void> {
     DATABASE_URL: target.connectionString,
   };
   const prismaCli = resolve("node_modules", "prisma", "build", "index.js");
+  // CI only: replay the exact historical prefix in a temporary migration directory.
+  // The verified disposable target is the only database used. Never edit checked-in migrations.
+  const historicalUpgrade = process.env.GITHUB_ACTIONS === "true" &&
+    process.env.GITHUB_REPOSITORY === "vibtoolshq/ReadBox";
+  const db = historicalUpgrade ? new PrismaClient({
+    adapter: new PrismaPg({ connectionString: target.connectionString }),
+  }) : null;
+  const fixture = async () => {
+    if (!db) return null;
+    const temp = await mkdtemp(join(tmpdir(), "readbox-eapi-a01-"));
+    try {
+      const [state] = await db.$queryRaw<{ledger: string | null}[]>`SELECT to_regclass('public._prisma_migrations')::text AS ledger`;
+      assert.equal(state?.ledger, null, "A01 requires fresh guarded CI database");
+      const migrations = join(temp, "migrations");
+      await mkdir(migrations);
+      const dirs = (await readdir(resolve("prisma/migrations"), {withFileTypes:true})).filter(d=>d.isDirectory()).map(d=>d.name).sort();
+      assert.equal(dirs.length, 9);
+      assert.equal(dirs.at(-1), "20261128000000_email_api_access");
+      for (const dir of dirs.slice(0,-1)) await cp(resolve("prisma/migrations",dir),join(migrations,dir),{recursive:true});
+      await cp(resolve("prisma/migrations/migration_lock.toml"),join(migrations,"migration_lock.toml"));
+      await cp(resolve("prisma/schema.prisma"),join(temp,"schema.prisma"));
+      const config = join(temp,"prisma.config.mjs");
+      await writeFile(config, "export default {schema: "+JSON.stringify(join(temp,"schema.prisma"))+
+        ", migrations:{path:"+JSON.stringify(migrations)+"},datasource:{url:process.env.DATABASE_URL}};\n");
+      const prior = runNode([prismaCli,"migrate","deploy","--config",config],migrationEnvironment);
+      if (prior.error || prior.status !== 0) throw new Error("Prisma migrations failed during historical prefix replay; details withheld.");
+      const before = await db.$queryRaw<{count:bigint}[]>`SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL`;
+      assert.equal(before[0]?.count,BigInt(8));
+      const [absent] = await db.$queryRaw<{table_name:string|null}[]>`SELECT to_regclass('public.api_access_grants')::text AS table_name`;
+      assert.equal(absent?.table_name,null);
+      const suffix = randomUUID().slice(0,8);
+      const user = await db.user.create({data:{username:"a01-upgrade-"+suffix,passwordHash:"synthetic-only",passwordResetRequired:false}});
+      const domain = await db.domain.create({data:{name:"a01-upgrade-"+suffix+".example.test",status:"active",verificationStatus:"verified"}});
+      const mailbox = await db.mailbox.create({data:{domainId:domain.id,localPart:"historical",emailAddress:"historical@"+domain.name,maildirRelativePath:domain.name+"/historical/Maildir",totalMessages:BigInt(1),unreadMessages:BigInt(1)}});
+      const membership = await db.mailboxMembership.create({data:{userId:user.id,mailboxId:mailbox.id}});
+      const message = await db.message.create({data:{mailboxId:mailbox.id,sourceFileKey:"new/upgrade-fixture",sourceSha256:"1".repeat(64),subject:"historical fixture",textBody:"preserve",parsedAt:new Date()}});
+      const snapshot = async () => ({
+        user:await db.user.findUniqueOrThrow({where:{id:user.id}}),
+        domain:await db.domain.findUniqueOrThrow({where:{id:domain.id}}),
+        mailbox:await db.mailbox.findUniqueOrThrow({where:{id:mailbox.id}}),
+        membership:await db.mailboxMembership.findUniqueOrThrow({where:{id:membership.id}}),
+        message:await db.message.findUniqueOrThrow({where:{id:message.id}}),
+      });
+      return {user,domain,mailbox,snapshot,before:await snapshot()};
+    } finally { await rm(temp,{recursive:true,force:true}); }
+  };
+  const populated = await fixture().catch(async error=>{await db?.$disconnect();throw error;});
   const migration = runNode(
     [prismaCli, "migrate", "deploy"],
     migrationEnvironment,
@@ -112,6 +165,20 @@ async function main(): Promise<void> {
     "Prisma migrations applied and safely repeated on the verified ephemeral test target.",
   );
 
+  if (db && populated) {
+    try {
+      assert.deepEqual(await populated.snapshot(),populated.before,"Historical populated rows changed during additive migration");
+      assert.equal(await db.apiAccessGrant.count(),0);
+      assert.equal(await db.apiKey.count(),0);
+      assert.equal(await db.apiAccessRequest.count(),0);
+      const after = await db.$queryRaw<{count:bigint}[]>`SELECT count(*) FROM public._prisma_migrations WHERE finished_at IS NOT NULL`;
+      assert.equal(after[0]?.count,BigInt(9));
+      await db.mailbox.delete({where:{id:populated.mailbox.id}});
+      await db.domain.delete({where:{id:populated.domain.id}});
+      await db.user.delete({where:{id:populated.user.id}});
+      console.log("EMAIL_API_A01_POPULATED_UPGRADE_PASS");
+    } finally { await db.$disconnect(); }
+  }
   const integrationTests = runNode(
     [
       "--conditions=react-server",

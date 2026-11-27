@@ -21,3 +21,38 @@ test("bounded streaming JSON and strict content-type",async()=>{
  await assert.rejects(readApiJson(req("x".repeat(MAX_JSON_BYTES+1))),{status:413});
  await assert.rejects(readApiJson(req("{}",{"content-type":"application/json","content-length":String(MAX_JSON_BYTES+1)})),{status:413});
 });
+
+test("all actual unsupported route methods return safe 405 responses",async()=>{
+ const routes = [
+  await import("@/app/api/v1/domains/route"),
+  await import("@/app/api/v1/mailboxes/route"),
+  await import("@/app/api/v1/mailboxes/[mailboxUuid]/messages/route"),
+  await import("@/app/api/v1/mailboxes/[mailboxUuid]/messages/[messageUuid]/route"),
+  await import("@/app/api/v1/usage/route"),
+ ];
+ for(const [i,route] of routes.entries()){
+  const methods=["HEAD","OPTIONS","PUT","PATCH","DELETE",...(i===1?[]:["POST"])];
+  for(const method of methods){
+   const fn=(route as unknown as Record<string,()=>Response>)[method];
+   assert.equal(typeof fn,"function",method);
+   const response=await fn!();
+   assert.equal(response.status,405);
+   assert.equal(response.headers.get("cache-control"),"private, no-store");
+   assert.equal((await response.json()).error.code,"method_not_allowed");
+  }
+ }
+});
+test("actual route denies no database and dev demo/bypass in separate processes",async()=>{
+ const {spawnSync}=await import("node:child_process");
+ for(const mode of ["off","demo","bypass"]){
+  const environment:NodeJS.ProcessEnv={...process.env,AUTH_ENABLED:"true",AUTH_SECRET:"synthetic-fixture-only-0000000000000",NODE_ENV:"development",DEV_AUTH_MODE:mode};
+  // No live endpoint: dummy URL is deliberately nonconnectable; guard must reject before DB use.
+  delete environment.DATABASE_URL;
+  if(mode!=="off")environment.DATABASE_URL="postgresql://fixture:fixture@127.0.0.1:1/fixture";
+  const result=spawnSync(process.execPath,["--conditions=react-server","--import","tsx","--input-type=module","-e",
+   'const m=await import("./src/app/api/v1/domains/route.ts");const {GET}=m.GET?m:m.default;const r=await GET(new Request("https://api.example.test/api/v1/domains"));if(r.status!==503|| (await r.json()).error.code!=="unavailable")process.exit(2);'
+  ],{env:environment,encoding:"utf8",timeout:15000});
+  assert.equal(result.error,undefined);
+  assert.equal(result.status,0,"isolated runtime guard: "+mode);
+ }
+});

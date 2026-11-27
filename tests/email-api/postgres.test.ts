@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {randomUUID} from "node:crypto";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,rm,writeFile,lstat} from "node:fs/promises";
+import {spawnSync} from "node:child_process";
+import type {SqlQueryExecutor} from "@/core/mailserver/pg-adapter";
+import {Client} from "pg";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {verifyAuthTestTarget} from "../../scripts/testing/postgres-target";
@@ -18,7 +21,7 @@ test("guarded PostgreSQL Email API: migration, access lifecycle, quotas, isolati
  const {getPrismaClient}=await import("@/core/database/client");
  const {createPrismaSqlExecutor,ensureMailserverDomain,deleteMailserverMailbox,deleteMailserverDomain}=await import("@/core/mailserver/pg-adapter");
  const {configureApiGrant,requestApiAccess,decideApiRequest,issueApiKey,authenticateApiKey,revokeApiKey,disableApiGrant,getApiUserSnapshot}=await import("@/core/email-api/access");
- const {reserveCreation,failCreation,consumeRate,utcDay}=await import("@/core/email-api/usage");
+ const {reserveCreation,failCreation,consumeRate,utcDay,digest}=await import("@/core/email-api/usage");
  const {createApiMailbox}=await import("@/core/email-api/service");
  const {createUserSelfMailbox,getMessageDetailForUser}=await import("@/core/messages/service");
  const {apiMailboxConfig}=await import("@/core/email-api/http");
@@ -115,6 +118,188 @@ test("guarded PostgreSQL Email API: migration, access lifecycle, quotas, isolati
   await disableApiGrant(db,actor,u.id,"revoked");assert.equal((await domainsRoute.GET(request("/api/v1/domains",rotated.token))).status,401);
   await configureApiGrant(db,actor,u.id,limits);assert.equal((await domainsRoute.GET(request("/api/v1/domains",rotated.token))).status,401);
   const newKey=await issueApiKey(db,u.id,{scopes,expiresInDays:1});assert.equal((await domainsRoute.GET(request("/api/v1/domains",newKey.token))).status,200);
+  // A01: direct database constraints, fresh permissions, durable quotas and fault paths.
+  const active=await authenticateApiKey(db,"Bearer "+newKey.token,"mailboxes:create");
+  const grant=await db.apiAccessGrant.findUniqueOrThrow({where:{userId:u.id}});
+  const today=utcDay(new Date()), yesterday=new Date(today.getTime()-86400000);
+  const raw=new Client({connectionString:target.connectionString,connectionTimeoutMillis:3000});
+  await raw.connect();
+  const rejectSql=async(statement:string,values:unknown[],code:string)=>{
+   await assert.rejects(raw.query(statement,values),(e:unknown)=>typeof e==="object"&&e!==null&&"code" in e&&e.code===code,"Expected PostgreSQL constraint "+code);
+  };
+  try {
+   await rejectSql("UPDATE public.api_access_grants SET daily_create_limit=-1 WHERE id=$1",[grant.id.toString()],"23514");
+   await rejectSql("UPDATE public.api_access_grants SET status='invalid' WHERE id=$1",[grant.id.toString()],"23514");
+   await rejectSql("UPDATE public.api_access_grants SET requests_per_minute=0 WHERE id=$1",[grant.id.toString()],"23514");
+   await rejectSql("UPDATE public.api_keys SET user_id=$1 WHERE id=$2",[foreign.id.toString(),newKey.id],"23503");
+   await rejectSql("UPDATE public.api_keys SET scopes=ARRAY['admin']::text[] WHERE id=$1",[newKey.id],"23514");
+   await rejectSql("UPDATE public.api_keys SET digest='bad' WHERE id=$1",[newKey.id],"23514");
+   await rejectSql("INSERT INTO public.api_domain_grants(grant_id,domain_id) VALUES($1,$2)",[grant.id.toString(),domain.id.toString()],"23505");
+   await rejectSql("UPDATE public.api_usage_days SET reserved=-1 WHERE user_id=$1 AND day=$2::date",[u.id.toString(),today.toISOString().slice(0,10)],"23514");
+   const requestId=randomUUID();
+   await rejectSql("INSERT INTO public.api_access_requests(id,user_id,status,requested_daily_limit,requested_domain_count,requested_domain_uuids,requested_requests_per_minute) VALUES($1,$2,'approved',1,1,ARRAY[]::uuid[],1)",[requestId,u.id.toString()],"23514");
+   const pending2=await requestApiAccess(db,u.id,limits);
+   await rejectSql("INSERT INTO public.api_access_requests(id,user_id,requested_daily_limit,requested_domain_count,requested_domain_uuids,requested_requests_per_minute) VALUES($1,$2,1,1,ARRAY[]::uuid[],1)",[requestId,u.id.toString()],"23505");
+   await decideApiRequest(db,actor,pending2.id,"denied");
+   await rejectSql("UPDATE public.api_create_operations SET status='succeeded',mailbox_uuid=NULL WHERE user_id=$1 AND idempotency_digest=$2",[u.id.toString(),digest("uncertain")],"23514");
+   await rejectSql("INSERT INTO public.api_rate_buckets(bucket,window_start,count,expires_at) VALUES('a01-invalid',now(),0,now())",[],"23514");
+  } finally {await raw.end();}
+  console.log("EMAIL_API_A01_SQL_CONSTRAINTS_PASS");
+
+  await db.administratorProfile.create({data:{userId:u.id}});
+  assert.equal((await domainsRoute.GET(request("/api/v1/domains",newKey.token))).status,403);
+  await db.administratorProfile.delete({where:{userId:u.id}});
+  await db.userAccessPolicy.update({where:{userId:u.id},data:{allowedDomainUuids:[other.uuid]}});
+  assert.deepEqual(await (await domainsRoute.GET(request("/api/v1/domains",newKey.token))).json(),{items:[]});
+  assert.equal((await detailRoute.GET(request("/api/v1/message",newKey.token),ctx)).status,404);
+  await assert.rejects(createApiMailbox(db,active,{domainUuid:domain.uuid,localPart:"narrowed"},"narrowed",apiMailboxConfig()),status(403));
+  await db.userAccessPolicy.update({where:{userId:u.id},data:{allowedDomainUuids:[]}});
+  const global=await db.userControlSettings.findFirst({orderBy:{id:"asc"}});
+  const policy=global?await db.userControlSettings.update({where:{id:global.id},data:{allowedDomainUuids:[other.uuid]}}):await db.userControlSettings.create({data:{allowedDomainUuids:[other.uuid]}});
+  try {assert.deepEqual(await (await domainsRoute.GET(request("/api/v1/domains",newKey.token))).json(),{items:[]});}
+  finally {if(global)await db.userControlSettings.update({where:{id:policy.id},data:{allowedDomainUuids:global.allowedDomainUuids as string[]}});else await db.userControlSettings.delete({where:{id:policy.id}});}
+  await configureApiGrant(db,actor,u.id,{...limits,domainUuids:[]});
+  assert.deepEqual(await (await domainsRoute.GET(request("/api/v1/domains",newKey.token))).json(),{items:[]});
+  await assert.rejects(createApiMailbox(db,active,{domainUuid:domain.uuid,localPart:"empty"},"empty",apiMailboxConfig()),status(403));
+  await configureApiGrant(db,actor,u.id,{...limits,dailyCreateLimit:100});
+  await db.userAccessPolicy.update({where:{userId:u.id},data:{maxMailboxes:100}});
+  console.log("EMAIL_API_A01_DYNAMIC_PERMISSIONS_PASS");
+
+  const second=await db.mailbox.findFirstOrThrow({where:{id:{not:row.id},domainId:domain.id,memberships:{some:{userId:u.id}}}});
+  const counters=await db.mailbox.findUniqueOrThrow({where:{id:row.id},select:{totalMessages:true,unreadMessages:true,lastReceivedAt:true}});
+  await db.message.update({where:{id:message.id},data:{isRead:false}});
+  assert.equal((await detailRoute.GET(request("/api/v1/message",newKey.token),ctx)).status,200);
+  assert.deepEqual(await db.mailbox.findUniqueOrThrow({where:{id:row.id},select:{totalMessages:true,unreadMessages:true,lastReceivedAt:true}}),counters);
+  assert.equal((await db.message.findUniqueOrThrow({where:{id:message.id}})).isRead,false);
+  assert.equal((await detailRoute.GET(request("/api/v1/message",newKey.token),{params:Promise.resolve({mailboxUuid:second.uuid,messageUuid:message.uuid})})).status,404);
+  await db.message.update({where:{id:message.id},data:{deletedAt:new Date()}});
+  assert.equal((await detailRoute.GET(request("/api/v1/message",newKey.token),ctx)).status,404);
+  assert.deepEqual((await (await messagesRoute.GET(request("/api/v1/messages",newKey.token),{params:Promise.resolve({mailboxUuid:row.uuid})})).json()).items,[]);
+  await db.message.update({where:{id:message.id},data:{deletedAt:null}});
+  await db.mailbox.update({where:{id:row.id},data:{deletedAt:new Date()}});
+  assert.equal((await detailRoute.GET(request("/api/v1/message",newKey.token),ctx)).status,404);
+  assert.equal((await messagesRoute.GET(request("/api/v1/messages",newKey.token),{params:Promise.resolve({mailboxUuid:row.uuid})})).status,404);
+  await db.mailbox.update({where:{id:row.id},data:{deletedAt:null}});
+  console.log("EMAIL_API_A01_MESSAGE_NEGATIVES_PASS");
+
+  const getOp=(key:string)=>db.apiCreateOperation.findUniqueOrThrow({where:{userId_idempotencyDigest:{userId:u.id,idempotencyDigest:digest(key)}}});
+  const config=apiMailboxConfig();
+  const input=(localPart:string)=>({domainUuid:domain.uuid,localPart});
+  const create=(localPart:string,key:string,options:{sqlExecutor?:SqlQueryExecutor}={},cfg=config)=>createApiMailbox(db,active,input(localPart),key,cfg,options);
+  const beforeDuplicate=await db.apiUsageDay.findUniqueOrThrow({where:{userId_day:{userId:u.id,day:today}}});
+  await assert.rejects(create(mailbox.localPart,"a01-duplicate"),status(409));
+  assert.equal((await getOp("a01-duplicate")).status,"failed");
+  assert.deepEqual(await db.apiUsageDay.findUniqueOrThrow({where:{userId_day:{userId:u.id,day:today}}}),beforeDuplicate);
+  const fileRoot=join(root,"file-instead-of-directory");
+  await writeFile(fileRoot,"fixture");
+  await assert.rejects(create("fs-fault","a01-fs",{}, {...config,mailStorageRoot:fileRoot}),status(503));
+  assert.equal((await getOp("a01-fs")).status,"uncertain");
+  assert.equal(await db.mailbox.count({where:{domainId:domain.id,localPart:"fs-fault"}}),0);
+
+  // Simulate disappearance after the mailserver write and before app transaction owner check.
+  const ownerLost:SqlQueryExecutor={async query<TRow>(statement:string,params?:readonly unknown[],signal?:AbortSignal){
+   const result=await sql.query<TRow>(statement,params,signal);
+   if(statement.startsWith("INSERT INTO")&&statement.includes('"mailboxes"'))await db.user.update({where:{id:u.id},data:{isActive:false}});
+   return result;
+  }};
+  try {
+   await assert.rejects(create("owner-lost","a01-owner",{sqlExecutor:ownerLost}),status(503));
+   assert.equal((await getOp("a01-owner")).status,"failed");
+   assert.equal(await db.mailbox.count({where:{domainId:domain.id,localPart:"owner-lost"}}),0);
+   assert.equal((await sql.query('SELECT 1 FROM mailserver.mailboxes WHERE email=$1',["owner-lost@"+domainName])).rows.length,0);
+   await assert.rejects(lstat(join(config.mailStorageRoot,domainName,"owner-lost")),{code:"ENOENT"});
+  } finally {await db.user.update({where:{id:u.id},data:{isActive:true}});}
+
+  const lostRemoteReply:SqlQueryExecutor={async query<TRow>(statement:string,params?:readonly unknown[],signal?:AbortSignal){
+   const result=await sql.query<TRow>(statement,params,signal);
+   if(statement.startsWith("INSERT INTO")&&statement.includes('"mailboxes"'))throw new Error("synthetic remote commit response lost");
+   return result;
+  }};
+  await assert.rejects(create("lost-reply","a01-lost-reply",{sqlExecutor:lostRemoteReply}),status(503));
+  assert.equal((await getOp("a01-lost-reply")).status,"uncertain");
+  assert.equal(await db.mailbox.count({where:{domainId:domain.id,localPart:"lost-reply"}}),0);
+  assert.equal((await sql.query('SELECT 1 FROM mailserver.mailboxes WHERE email=$1',["lost-reply@"+domainName])).rows.length,1);
+  await assert.rejects(create("lost-reply","a01-lost-reply"),status(409));
+  await deleteMailserverMailbox(sql,{email:"lost-reply@"+domainName});
+
+  // SQL trigger injects app-transaction rollback only for this fixture address.
+  const faultEmail="tx-fault@"+domainName;
+  await db.$executeRawUnsafe("CREATE FUNCTION public.eapi_a01_fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN IF NEW.local_part = 'tx-fault' THEN RAISE EXCEPTION 'synthetic transaction failure'; END IF; RETURN NEW; END $");
+  await db.$executeRawUnsafe("CREATE TRIGGER eapi_a01_fixture_reject BEFORE INSERT ON public.mailboxes FOR EACH ROW EXECUTE FUNCTION public.eapi_a01_fixture_reject()");
+  try {
+   await assert.rejects(create("tx-fault","a01-tx-fault"),status(503));
+   assert.equal((await getOp("a01-tx-fault")).status,"failed");
+   assert.equal((await sql.query('SELECT 1 FROM mailserver.mailboxes WHERE email=$1',[faultEmail])).rows.length,0);
+   await assert.rejects(lstat(join(config.mailStorageRoot,domainName,"tx-fault")),{code:"ENOENT"});
+   const rollbackFault:SqlQueryExecutor={async query<TRow>(statement:string,params?:readonly unknown[],signal?:AbortSignal){
+    if(statement.startsWith("DELETE FROM")&&statement.includes('"mailboxes"'))throw new Error("synthetic rollback failure");
+    return sql.query<TRow>(statement,params,signal);
+   }};
+   await assert.rejects(create("tx-fault","a01-rollback-fault",{sqlExecutor:rollbackFault}),status(503));
+   assert.equal((await getOp("a01-rollback-fault")).status,"uncertain");
+   assert.equal((await sql.query('SELECT 1 FROM mailserver.mailboxes WHERE email=$1',[faultEmail])).rows.length,1);
+   await deleteMailserverMailbox(sql,{email:faultEmail});
+  } finally {
+   await db.$executeRawUnsafe("DROP TRIGGER eapi_a01_fixture_reject ON public.mailboxes");
+   await db.$executeRawUnsafe("DROP FUNCTION public.eapi_a01_fixture_reject()");
+  }
+  // Simulate loss of the application transaction reply after a real committed transaction.
+  let transactionCount=0;
+  const replyLostDb=new Proxy(db,{get(target,property){
+   if(property==="$transaction")return async (callback:Parameters<typeof db.$transaction>[0],...args:unknown[])=>{
+    transactionCount++;
+    const current=transactionCount;
+    const result=await Reflect.apply(target.$transaction,target,[callback,...args]);
+    if(current===2)throw new Error("synthetic committed application reply lost");
+    return result;
+   };
+   const value=Reflect.get(target,property,target);
+   return typeof value==="function"?value.bind(target):value;
+  }});
+  await assert.rejects(createApiMailbox(replyLostDb,active,input("app-reply"),"a01-app-reply",config),status(503));
+  const appReply=await getOp("a01-app-reply");
+  assert.equal(appReply.status,"succeeded");
+  const recovered=await create("app-reply","a01-app-reply");
+  assert.equal(recovered.replay,true);
+  assert.equal(recovered.mailbox.uuid,appReply.mailboxUuid);
+  assert.equal((await sql.query('SELECT 1 FROM mailserver.mailboxes WHERE email=$1',["app-reply@"+domainName])).rows.length,1);
+  console.log("EMAIL_API_A01_PROVISION_FAULTS_PASS");
+
+  await db.apiUsageDay.create({data:{userId:u.id,day:yesterday,successful:100,reserved:1}});
+  const beforeToday=await db.apiUsageDay.findUniqueOrThrow({where:{userId_day:{userId:u.id,day:today}}});
+  const todayReservation=await reserveCreation(db,active,input("day-rollover"),"a01-rollover");
+  if(todayReservation.kind!=="reserved")throw new Error("Expected fresh day reservation");
+  assert.equal(todayReservation.day.toISOString(),today.toISOString());
+  assert.equal((await db.apiUsageDay.findUniqueOrThrow({where:{userId_day:{userId:u.id,day:yesterday}}})).successful,100);
+  assert.equal((await db.apiUsageDay.findUniqueOrThrow({where:{userId_day:{userId:u.id,day:today}}})).reserved,beforeToday.reserved+1);
+  await failCreation(db,active,todayReservation.id,true);
+
+  // Real process termination after durable admission, before provisioning. No raw key passed.
+  const crashEnvironment:NodeJS.ProcessEnv={...process.env,A01_USER:u.id.toString(),A01_GRANT:active.grantId.toString(),A01_KEY_ID:active.keyId,A01_DOMAIN:domain.uuid};
+  delete crashEnvironment.DATABASE_URL;
+  const child=spawnSync(process.execPath,["--conditions=react-server","--import","tsx","--input-type=module","-e",
+    'const load=async(p)=>{const m=await import(p);return m.default??m;};const {verifyAuthTestTarget}=await load("./scripts/testing/postgres-target.ts");const target=await verifyAuthTestTarget();process.env.DATABASE_URL=target.connectionString;const {getPrismaClient}=await load("./src/core/database/client.ts");const {reserveCreation}=await load("./src/core/email-api/usage.ts");const x=await reserveCreation(getPrismaClient(),{userId:BigInt(process.env.A01_USER),grantId:BigInt(process.env.A01_GRANT),keyId:process.env.A01_KEY_ID,scope:"mailboxes:create"},{domainUuid:process.env.A01_DOMAIN,localPart:"crash-fixture"},"a01-crash");if(x.kind!=="reserved")process.exit(2);process.kill(process.pid,"SIGKILL");'
+  ],{env:crashEnvironment,encoding:"utf8",timeout:20000});
+  assert.equal(child.error,undefined);assert.equal(child.signal,"SIGKILL");
+  assert.equal((await getOp("a01-crash")).status,"pending");
+  await assert.rejects(create("crash-fixture","a01-crash"),status(409));
+  assert.equal(await db.mailbox.count({where:{domainId:domain.id,localPart:"crash-fixture"}}),0);
+  console.log("EMAIL_API_A01_DURABLE_QUOTA_CRASH_PASS");
+
+  const another=await issueApiKey(db,u.id,{scopes,expiresInDays:1});
+  await configureApiGrant(db,actor,u.id,{...limits,dailyCreateLimit:100,requestsPerMinute:1});
+  // Fill the next minute boundary deterministically: fixture window from DB clock,
+  // avoid a race across a natural minute rollover by retrying neither test nor request.
+  const [clock]=await db.$queryRaw<{now:Date}[]>`SELECT clock_timestamp() AS now`;
+  if(clock.now.getUTCSeconds()>=57) await new Promise(resolve=>setTimeout(resolve,(61-clock.now.getUTCSeconds())*1000));
+  await db.apiRateBucket.deleteMany({where:{bucket:"user:"+u.id.toString()}});
+  const rates=await Promise.all([domainsRoute.GET(request("/api/v1/domains",newKey.token)),domainsRoute.GET(request("/api/v1/domains",another.token))]);
+  assert.deepEqual(rates.map(r=>r.status).sort(),[200,429]);
+  await db.$executeRaw`INSERT INTO public.api_rate_buckets(bucket,window_start,count,expires_at) VALUES('pre:unknown',date_trunc('minute',clock_timestamp()),1200,date_trunc('minute',clock_timestamp())+interval '2 minutes') ON CONFLICT(bucket) DO UPDATE SET window_start=EXCLUDED.window_start,count=1200,expires_at=EXCLUDED.expires_at`;
+  const blocked=await domainsRoute.GET(new Request("https://api.example.test/api/v1/domains",{headers:{authorization:"Bearer invalid"}}));
+  assert.equal(blocked.status,429);
+  await db.apiRateBucket.deleteMany({where:{bucket:{in:["pre:unknown","user:"+u.id.toString()]}}});
+  console.log("EMAIL_API_A01_RATE_BOUNDARY_PASS");
   const audit=await db.auditLog.findMany({where:{targetType:"email_api",targetIdentifier:u.id.toString()},select:{details:true}});
   assert.ok(audit.length>=6);assert.doesNotMatch(JSON.stringify(audit),new RegExp(stored.digest));assert.doesNotMatch(JSON.stringify(audit),/rb_live_[0-9a-f-]{36}\./);
  }finally{

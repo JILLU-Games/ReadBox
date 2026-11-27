@@ -34,3 +34,9 @@ test("key lookup rejects wrong digest and absent key without user permission fal
  await assert.rejects(authenticateApiKey(db,"Bearer "+a.token,"usage:read"),status(401));
  await assert.rejects(authenticateApiKey({apiKey:{findUnique:async()=>null}} as never,"Bearer "+a.token,"usage:read"),status(401));
 });
+
+test("strict malformed database policy does not silently grant access",async()=>{
+ const db={userControlSettings:{findFirst:async()=>({allowedDomainUuids:{bad:true}})},userAccessPolicy:{findUnique:async()=>({allowedDomainUuids:[123]})}} as never;
+ await assert.rejects(getUserControlSettings(db,{strict:true}),/Invalid API domain policy/);
+ await assert.rejects(getUserExtendedPolicy(db,BigInt(1),DEFAULT_USER_CONTROL_SETTINGS,{strict:true}),/Invalid API domain policy/);
+});
