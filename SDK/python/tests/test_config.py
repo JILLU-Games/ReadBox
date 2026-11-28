@@ -70,7 +70,10 @@ class ConfigTests(unittest.TestCase):
                 self.assertIsNot(a._engine, b._engine)
                 self.assertEqual(a.config.api_key, KEY)
                 self.assertEqual(b.config.api_key, "other-fixture")
-                self.assertFalse(any(hasattr(a, x) for x in ("domains", "mailboxes", "messages", "usage")))
+                for resource in ("domains", "mailboxes", "messages", "usage"):
+                    self.assertTrue(hasattr(a, resource))
+                    self.assertIs(getattr(a, resource), getattr(a, resource))
+                    self.assertIsNot(getattr(a, resource), getattr(b, resource))
                 self.assertNotIn(KEY, repr(a))
             a.close()
             with self.assertRaises(ValidationError):

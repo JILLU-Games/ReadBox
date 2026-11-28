@@ -1,4 +1,4 @@
-"""Internal synchronous HTTPS transport. No resource wrappers in Phase 01."""
+"""Internal synchronous HTTPS transport restricted to six v1 operations."""
 import builtins
 from dataclasses import dataclass
 import http.client
@@ -7,13 +7,37 @@ import re
 import socket
 import ssl
 import time
+from types import MappingProxyType
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import (build_opener, HTTPSHandler, HTTPRedirectHandler,
                             ProxyHandler, Request)
 
 from . import exceptions as exc
-from .models import Response
+from .models import Response, _UUID_PATTERN
+
+# Informational only: authorization remains server-side.
+API_OPERATION_SCOPES = MappingProxyType({
+    ("GET", "/domains"): "domains:read",
+    ("GET", "/mailboxes"): "mailboxes:read",
+    ("POST", "/mailboxes"): "mailboxes:create",
+    ("GET", "/mailboxes/{mailboxUuid}/messages"): "messages:read",
+    ("GET", "/mailboxes/{mailboxUuid}/messages/{messageUuid}"): "messages:read",
+    ("GET", "/usage"): "usage:read",
+})
+_MESSAGE_LIST = "/mailboxes/" + _UUID_PATTERN + "/messages"
+_MESSAGE_DETAIL = _MESSAGE_LIST + "/" + _UUID_PATTERN
+
+
+def _operation(method, path):
+    if (method, path) in API_OPERATION_SCOPES and "{" not in path:
+        return path
+    if method == "GET" and re.fullmatch(_MESSAGE_LIST, path):
+        return "/mailboxes/{mailboxUuid}/messages"
+    if method == "GET" and re.fullmatch(_MESSAGE_DETAIL, path):
+        return "/mailboxes/{mailboxUuid}/messages/{messageUuid}"
+    raise exc.ValidationError()
+
 
 _CODES = {
     (400, "invalid_input"): exc.InvalidRequestError,
@@ -163,9 +187,9 @@ class _Engine:
     def request(self, method, path, *, query=None, body=None, idempotency_key=None, budget=None):
         if self._closed or method not in ("GET", "POST") or not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", path):
             raise exc.ValidationError()
-        # Relative paths only; operation-specific allowlist added in Phase 02.
+        operation = _operation(method, path)
         if query is not None:
-            if method != "GET" or not isinstance(query, dict) or any(k not in ("page", "pageSize") or type(v) is not int or not 1 <= v <= (100 if k == "pageSize" else 999999) for k, v in query.items()):
+            if method != "GET" or operation not in ("/mailboxes", "/mailboxes/{mailboxUuid}/messages") or not isinstance(query, dict) or any(k not in ("page", "pageSize") or type(v) is not int or not 1 <= v <= (100 if k == "pageSize" else 999999) for k, v in query.items()):
                 raise exc.ValidationError()
         url = self.config.base_url + path
         if query:
@@ -196,7 +220,10 @@ class _Engine:
             if budget is not None:
                 budget.remaining -= 1
             try:
-                return self._once(request, min(self.config.timeout, remaining))
+                response = self._once(request, min(self.config.timeout, remaining))
+                if response.status not in ((200, 201) if method == "POST" else (200,)):
+                    raise exc.ProtocolError(status=response.status, request_id=response.request_id)
+                return response
             except exc.ReadBoxError as error:
                 retry = method == "GET" and (isinstance(error, (exc.TransportError, exc.RateLimitError)) or error.status in (502, 503, 504))
                 delay = error.retry_after if error.retry_after is not None else min(2 ** i, 4)

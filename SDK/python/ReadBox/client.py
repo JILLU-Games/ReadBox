@@ -1,6 +1,10 @@
-"""Independent synchronous client; Phase 01 exposes lifecycle only."""
+"""Independent synchronous client with all six v1 operations."""
 from .config import Config
 from .engine import _Engine
+from .domains import Domains
+from .mailboxes import Mailboxes
+from .messages import Messages
+from .usage import Usage
 from .exceptions import ConfigurationError, ValidationError
 
 
@@ -20,6 +24,10 @@ class ReadBoxClient:
         self._config = config
         self._engine = _Engine(config)
         self._closed = False
+        self.domains = Domains(self._engine)
+        self.mailboxes = Mailboxes(self._engine)
+        self.messages = Messages(self._engine)
+        self.usage = Usage(self._engine)
 
     @property
     def config(self):
