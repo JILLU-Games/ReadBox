@@ -1,0 +1,51 @@
+name: ReadBox Python SDK disposable acceptance
+on:
+  push:
+    branches: ['sdk/py-*']
+    paths:
+      - 'SDK/**'
+      - '.github/workflows/python-sdk-ci.yml'
+permissions:
+  contents: read
+jobs:
+  sdk-foundation:
+    if: github.repository == 'vibtoolshq/ReadBox' && startsWith(github.ref, 'refs/heads/sdk/py-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Phase 01 exact scope and metadata
+        if: github.ref == 'refs/heads/sdk/py-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check e9c84e64979ccc0f619ebbad94ddfd20d5724462 HEAD
+          python - <<'PY'
+          import subprocess, tomllib
+          base = "e9c84e64979ccc0f619ebbad94ddfd20d5724462"
+          expected = {
+              "SDK/python/ReadBox/__init__.py", "SDK/python/ReadBox/config.py",
+              "SDK/python/ReadBox/client.py", "SDK/python/ReadBox/engine.py",
+              "SDK/python/ReadBox/exceptions.py", "SDK/python/ReadBox/models.py",
+              "SDK/python/pyproject.toml", "SDK/python/tests/test_config.py",
+              "SDK/python/tests/test_engine.py", ".github/workflows/python-sdk-ci.yml",
+          }
+          changed = set(subprocess.check_output(["git", "diff", "--name-only", base, "HEAD"], text=True).splitlines())
+          assert changed == expected, sorted(changed ^ expected)
+          with open("SDK/python/pyproject.toml", "rb") as f:
+              p = tomllib.load(f)["project"]
+          assert p["dependencies"] == [] and p["requires-python"] == ">=3.10"
+          assert p["version"] == "0.1.0.dev0"
+          print("SDK_PY_01_SCOPE_METADATA_PASS")
+          PY
+      - name: Focused offline SDK unittest suite
+        working-directory: SDK/python
+        run: python -m unittest discover -s tests -p "test_*.py" -v
