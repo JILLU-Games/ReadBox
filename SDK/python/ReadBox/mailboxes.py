@@ -69,7 +69,7 @@ class Mailboxes:
     def iter_all(self, *, max_pages: int | None = None) -> Iterator[Mailbox]:
         return _iter_pages(self._engine, self._list, max_pages=max_pages)
 
-    def list_all(self, *, max_pages: int | None = None) -> list[Mailbox]:
+    def list_all(self, *, max_pages: int | None = None) -> "list[Mailbox]":
         return list(self.iter_all(max_pages=max_pages))
 
     def get(self, uuid: str) -> Mailbox | None:

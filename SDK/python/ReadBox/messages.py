@@ -36,7 +36,7 @@ class Messages:
     def iter_all(self, mailbox_uuid: str, *, max_pages: int | None = None) -> Iterator[MessageSummary]:
         return self._iter(mailbox_uuid, max_pages=max_pages)
 
-    def list_all(self, mailbox_uuid: str, *, max_pages: int | None = None) -> list[MessageSummary]:
+    def list_all(self, mailbox_uuid: str, *, max_pages: int | None = None) -> "list[MessageSummary]":
         return list(self.iter_all(mailbox_uuid, max_pages=max_pages))
 
     def latest(self, mailbox_uuid: str) -> MessageSummary | None:
@@ -57,12 +57,12 @@ class Messages:
     def get_json(self, mailbox_uuid: str, message_uuid: str) -> dict[str, object]:
         return self.get(mailbox_uuid, message_uuid).raw_dict()
 
-    def find_by_sender(self, mailbox_uuid: str, sender: str) -> list[MessageSummary]:
+    def find_by_sender(self, mailbox_uuid: str, sender: str) -> "list[MessageSummary]":
         sender = _text(sender, normalize=True)
         return [item for item in self.iter_all(mailbox_uuid)
                 if item.sender_address.strip().lower() == sender]
 
-    def find_by_subject(self, mailbox_uuid: str, subject_contains: str) -> list[MessageSummary]:
+    def find_by_subject(self, mailbox_uuid: str, subject_contains: str) -> "list[MessageSummary]":
         subject_contains = _text(subject_contains).casefold()
         return [item for item in self.iter_all(mailbox_uuid)
                 if subject_contains in item.subject.casefold()]

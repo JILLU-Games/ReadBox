@@ -25,5 +25,5 @@ class Domains:
     def exists(self, name: str) -> bool:
         return self.find(name) is not None
 
-    def names(self) -> list[str]:
+    def names(self) -> "list[str]":
         return [item.name for item in self.list()]
