@@ -3,9 +3,11 @@ import builtins
 from dataclasses import dataclass
 import http.client
 import json
+import math
 import re
 import socket
 import ssl
+import sys
 import time
 from types import MappingProxyType
 from urllib.error import HTTPError, URLError
@@ -67,6 +69,12 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
+    def http_error_302(self, req, fp, code, msg, headers):
+        # Reject before urllib parses Location or consumes the redirect body.
+        raise HTTPError(req.full_url, code, "Redirect rejected", headers, fp)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
 
 @dataclass
 class _RequestBudget:
@@ -77,6 +85,27 @@ class _RequestBudget:
 
 def _reject_constant(value):
     raise ValueError("Non-finite JSON")
+
+
+def _finite_float(value):
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("Non-finite JSON")
+    return result
+
+
+def _tls_context(cafile):
+    # create_default_context honors SSLKEYLOGFILE before returning. Construct
+    # the equivalent client context without ever opening that file or changing
+    # the process environment. Keep default certificate verification flags.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if sys.version_info >= (3, 13):
+        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT
+    if cafile is None:
+        context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    else:
+        context.load_verify_locations(cafile=cafile)
+    return context
 
 
 def _unique_object(pairs):
@@ -97,7 +126,7 @@ class _Engine:
         failed = False
         try:
             self._opener = _opener if _opener is not None else build_opener(
-                ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=config.ca_file)),
+                ProxyHandler({}), HTTPSHandler(context=_tls_context(config.ca_file)),
                 _NoRedirect())
         except (OSError, ValueError, ssl.SSLError):
             failed = True
@@ -112,13 +141,17 @@ class _Engine:
 
     def _read(self, response):
         try:
-            length = response.headers.get("Content-Length")
+            lengths = response.headers.get_all("Content-Length") or []
+            if len(lengths) > 1 or (lengths and response.headers.get("Transfer-Encoding") is not None):
+                return None
+            length = lengths[0] if lengths else None
             if length is not None and (not re.fullmatch(r"[0-9]{1,12}", length) or int(length) > self.config.max_response_bytes):
                 return None
             raw = response.read(self.config.max_response_bytes + 1)
-            if len(raw) > self.config.max_response_bytes:
+            if len(raw) > self.config.max_response_bytes or (length is not None and len(raw) != int(length)):
                 return None
-            data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant, object_pairs_hook=_unique_object)
+            data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant,
+                              parse_float=_finite_float, object_pairs_hook=_unique_object)
             return data if isinstance(data, dict) else None
         except (UnicodeError, ValueError, RecursionError, TypeError):
             return None
@@ -130,11 +163,14 @@ class _Engine:
         if not isinstance(code, str) or (status, code) not in _CODES or self.config.api_key in code:
             code = None
         cls = _CODES.get((status, code), _STATUS.get(status, exc.ApiError))
-        after = headers.get("Retry-After")
-        after = int(after) if isinstance(after, str) and re.fullmatch(r"[0-9]{1,9}", after) else None
-        return cls(status=status, code=code,
-                   request_id=self._safe(headers.get("X-Request-ID"), _ID) or self._safe(body.get("requestId"), _ID),
-                   retry_after=after, reset_at=self._safe(body.get("resetAt"), _RESET))
+        values = headers.get_all("Retry-After") or []
+        after = int(values[0]) if len(values) == 1 and isinstance(values[0], str) and re.fullmatch(r"[0-9]{1,9}", values[0]) else None
+        error = cls(status=status, code=code,
+                    request_id=self._safe(headers.get("X-Request-ID"), _ID) or self._safe(body.get("requestId"), _ID),
+                    retry_after=after, reset_at=self._safe(body.get("resetAt"), _RESET))
+        # Invalid/ambiguous server delay must not turn into an earlier retry.
+        error._invalid_retry_after = bool(values) and after is None
+        return error
 
     def _once(self, request, timeout):
         response = None
@@ -221,13 +257,15 @@ class _Engine:
                 budget.remaining -= 1
             try:
                 response = self._once(request, min(self.config.timeout, remaining))
+                if self._clock() >= deadline:
+                    raise exc.TimeoutError()
                 if response.status not in ((200, 201) if method == "POST" else (200,)):
                     raise exc.ProtocolError(status=response.status, request_id=response.request_id)
                 return response
             except exc.ReadBoxError as error:
                 retry = method == "GET" and (isinstance(error, (exc.TransportError, exc.RateLimitError)) or error.status in (502, 503, 504))
                 delay = error.retry_after if error.retry_after is not None else min(2 ** i, 4)
-                if not retry or i + 1 == attempts or delay >= deadline - self._clock() or (budget is not None and budget.remaining <= 0):
+                if not retry or getattr(error, "_invalid_retry_after", False) or i + 1 == attempts or delay >= deadline - self._clock() or (budget is not None and budget.remaining <= 0):
                     raise
             self._sleep(delay)
         raise exc.TimeoutError()

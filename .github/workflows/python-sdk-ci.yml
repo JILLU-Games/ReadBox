@@ -8,10 +8,17 @@ on:
 permissions:
   contents: read
 jobs:
-  sdk-foundation:
+  sdk-compatibility:
     if: github.repository == 'vibtoolshq/ReadBox' && startsWith(github.ref, 'refs/heads/sdk/py-')
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+    name: SDK ${{ matrix.os }} / Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.12', '3.14']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
@@ -21,9 +28,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - name: Phase 01 exact scope and metadata
-        if: github.ref == 'refs/heads/sdk/py-01'
+        if: github.ref == 'refs/heads/sdk/py-01' && matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         shell: bash
         run: |
           set -euo pipefail
@@ -46,6 +53,9 @@ jobs:
           assert p["version"] == "0.1.0.dev0"
           print("SDK_PY_01_SCOPE_METADATA_PASS")
           PY
+      - name: Exact Phase 04 changed-path whitespace check
+        if: github.ref == 'refs/heads/sdk/py-04'
+        run: git diff --check c17382fa31b25c92b4f976e9c591862d19546300 HEAD
       - name: Focused offline SDK unittest suite
         working-directory: SDK/python
         run: python -m unittest discover -s tests -p "test_*.py" -v
