@@ -7,7 +7,7 @@ class Domains:
     def __init__(self, engine):
         self._engine = engine
 
-    def list(self) -> list[Domain]:
+    def list(self) -> "list[Domain]":
         return self._list()
 
     def _list(self, *, budget=None):

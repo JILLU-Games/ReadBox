@@ -100,6 +100,19 @@ class SecurityTests(unittest.TestCase):
             self.assertTrue(r.closed)
             self.assertEqual(len(f.calls),1)
 
+    def test_json_depth_ignores_quoted_delimiters(self):
+        value = {"x": "[{" * 1000 + '\\"' + "}]" * 1000, "nested": [1, {"y": [2]}]}
+        e,_,_=self.make(FakeResponse(body=json.dumps(value).encode()))
+        self.assertEqual(e.request("GET","/domains").data,value)
+        for depth in (127,128):
+            raw=b'{"x":'+b'['*depth+b'0'+b']'*depth+b'}'
+            e,_,_=self.make(FakeResponse(body=raw))
+            if depth==127:
+                self.assertEqual(e.request("GET","/domains").status,200)
+            else:
+                with self.assertRaises(exc.ProtocolError):
+                    e.request("GET","/domains")
+
     def test_invalid_retry_after_does_not_retry_early(self):
         for value in ("9999999999","-1","1.5","invalid",""):
             e,f,c=self.make(error_response(429,"rate_limited",**{"Retry-After":value}))

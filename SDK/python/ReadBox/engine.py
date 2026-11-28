@@ -87,6 +87,30 @@ def _reject_constant(value):
     raise ValueError("Non-finite JSON")
 
 
+def _bounded_json_depth(text):
+    # Bound parser nesting across Python versions, ignoring quoted delimiters.
+    depth = 0
+    quoted = False
+    escaped = -1
+    for match in re.finditer(r'["\\{}\[\]]', text):
+        index = match.start()
+        char = match.group()
+        if index == escaped:
+            continue
+        if quoted and char == "\\":
+            escaped = index + 1
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char in "{[":
+                depth += 1
+                if depth > 128:
+                    raise ValueError("JSON nesting limit exceeded")
+            elif char in "}]":
+                depth -= 1
+    return text
+
+
 def _finite_float(value):
     result = float(value)
     if not math.isfinite(result):
@@ -150,7 +174,7 @@ class _Engine:
             raw = response.read(self.config.max_response_bytes + 1)
             if len(raw) > self.config.max_response_bytes or (length is not None and len(raw) != int(length)):
                 return None
-            data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant,
+            data = json.loads(_bounded_json_depth(raw.decode("utf-8")), parse_constant=_reject_constant,
                               parse_float=_finite_float, object_pairs_hook=_unique_object)
             return data if isinstance(data, dict) else None
         except (UnicodeError, ValueError, RecursionError, TypeError):
