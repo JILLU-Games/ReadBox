@@ -21,11 +21,18 @@ def _base(value):
         host = parts.hostname
         valid = parts.scheme == "https" and host and parts.username is None and parts.password is None and parts.path in ("/api/v1", "/api/v1/") and (port is None or 1 <= port <= 65535)
         if valid:
-            try:
-                ipaddress.ip_address(host)
-            except ValueError:
-                valid = len(host) <= 253 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", x) for x in host.rstrip(".").split("."))
-            valid = valid and bool(re.fullmatch(r"(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::[0-9]+)?", parts.netloc))
+            if parts.netloc.startswith("["):
+                # Older urlsplit versions may accept a non-IPv6 bracketed host.
+                # Brackets must contain an actual IPv6 literal, never a DNS name.
+                valid = bool(re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", parts.netloc))
+                if valid:
+                    ipaddress.IPv6Address(host)
+            else:
+                try:
+                    ipaddress.ip_address(host)
+                except ValueError:
+                    valid = len(host) <= 253 and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", x) for x in host.rstrip(".").split("."))
+                valid = valid and bool(re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?", parts.netloc))
     except ValueError:
         valid = False
     if not valid:

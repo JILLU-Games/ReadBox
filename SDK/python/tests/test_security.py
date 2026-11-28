@@ -24,6 +24,31 @@ class SecurityTests(unittest.TestCase):
         fake = FakeOpener(*outcomes)
         return _Engine(Config(BASE, KEY, **opts), _opener=fake, _clock=clock, _sleep=clock.sleep), fake, clock
 
+    def test_bracketed_hostname_strict_independent_of_parser(self):
+        from urllib.parse import SplitResult
+        invalid = ("[bad]", "[abc.def]", "[127.0.0.1]", "[1:2:3]",
+                   "[::gg]", "[:::1]", "[v1.fe]", "[::1]suffix",
+                   "[::1]:0", "[::1]:65536", "[::1]:",
+                   "[fe80::1%25eth0]")
+        for authority in invalid:
+            url = "https://" + authority + "/api/v1"
+            with self.subTest(authority=authority):
+                with self.assertRaises(exc.ConfigurationError):
+                    Config(url, KEY)
+                # Simulate permissive urlsplit without relying on OS/version.
+                parsed = SplitResult("https", authority, "/api/v1", "", "")
+                with patch("ReadBox.config.urlsplit", return_value=parsed):
+                    with self.assertRaises(exc.ConfigurationError):
+                        Config(url, KEY)
+
+    def test_bracketed_ipv6_valid_and_dns_unchanged(self):
+        for authority in ("[::1]", "[2001:db8::1]:8443",
+                          "[2001:DB8:0:0:0:0:0:1]", "[::ffff:192.0.2.1]:443",
+                          "readbox.example.test", "bad", "192.0.2.1:443"):
+            url = "https://" + authority + "/api/v1"
+            with self.subTest(authority=authority):
+                self.assertEqual(Config(url + "/", KEY).base_url, url)
+
     def test_keylog_env_no_file_no_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "must-not-exist.log"
