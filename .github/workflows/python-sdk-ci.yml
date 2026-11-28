@@ -59,3 +59,7 @@ jobs:
       - name: Focused offline SDK unittest suite
         working-directory: SDK/python
         run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Phase 05 build and install wheel
+        if: github.ref == 'refs/heads/sdk/py-05'
+        working-directory: SDK/python
+        run: python tests/test_distribution.py --wheel

@@ -18,7 +18,7 @@ from .exceptions import (
     PaginationLimitError, PollTimeoutError, AmbiguousCreateError,
 )
 
-__version__ = "0.1.0.dev0"
+__version__ = "1.0.0"
 __all__ = [
     "Domains", "Mailboxes", "Messages", "Usage", "Domain", "Mailbox", "CreatedMailbox",
     "MessageSummary", "MessageDetail", "UsageSnapshot", "Page", "CreateResult",

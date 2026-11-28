@@ -4,11 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "readbox-sdk"
-version = "0.1.0.dev0"
-description = "Portable ReadBox Python SDK foundation"
+version = "1.0.0"
+description = "Portable ReadBox Python SDK for REST v1"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ReadBox"]
+
+[tool.setuptools.package-data]
+ReadBox = ["README.md", "MANIFEST.md"]

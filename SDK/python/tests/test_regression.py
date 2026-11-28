@@ -30,7 +30,7 @@ class RegressionTests(unittest.TestCase):
         metadata=(root.parent/"pyproject.toml").read_text(encoding="utf-8")
         self.assertRegex(metadata,r'(?m)^dependencies\s*=\s*\[\s*\]\s*$')
         self.assertIn('requires-python = ">=3.10"',metadata)
-        self.assertEqual(ReadBox.__version__,"0.1.0.dev0")
+        self.assertEqual(ReadBox.__version__,"1.0.0")
 
     def test_public_annotations_and_exports(self):
         self.assertEqual(len(ReadBox.__all__),len(set(ReadBox.__all__)))

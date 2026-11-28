@@ -88,7 +88,7 @@ class ConfigTests(unittest.TestCase):
             "with patch('socket.socket.connect', side_effect=AssertionError('network')), "
             "patch('urllib.request.OpenerDirector.open', side_effect=AssertionError('network')):\n"
             "    import ReadBox\n"
-            "    assert ReadBox.__version__ == '0.1.0.dev0'\n"
+            "    assert ReadBox.__version__ == '1.0.0'\n"
         )
         subprocess.run([sys.executable, "-B", "-c", script], check=True, timeout=15)
 
