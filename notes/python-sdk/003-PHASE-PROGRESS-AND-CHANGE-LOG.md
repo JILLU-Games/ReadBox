@@ -22,3 +22,10 @@ Only one active phase. State transitions: PENDING → APPROVED → IN_PROGRESS �
 - Formal application production NO-GO remains unless separate signed release gates.
 
 No implementation approval implicit in this log.
+
+
+## SDK-PY-01 — scoped CI acceptance (2026-11-28 UTC)
+
+Approved planning input: `e9c84e64979ccc0f619ebbad94ddfd20d5724462`, tree `118fd6c0cca516870bb18bd93f7a5788c066fb25`; all three dedicated refs verified matching before implementation. Tested candidate `a4638ffdb38649d7ca96542d7e1c042e39b0787c`, tree `22fd161d6cce9ce4e5e5fdb5f53d66a8adc09bc3`, branch `sdk/py-01`. [CI #46088531157](https://github.com/vibtoolshq/ReadBox/actions/runs/46088531157), job 140803717710, attempt 1, terminal SUCCESS, Ubuntu/Python 3.12; actual log: 9 config + 15 engine = 24/24 test methods PASS, zero failures/skips, SDK_PY_01_SCOPE_METADATA_PASS. A01–A04 scoped PASS; A05–A20 NOT RUN. No rerun or application CI. Exact candidate tree: ten approved additions, no existing blob edits/deletions; closure permitted only eight trackers, no executable changes after CI. Canonical publication/mirror synchronization and Drive readback must be recorded externally (no self-referential commit SHA). Status VERIFIED, closure pending until exact 3/3 sync and Drive receipt. Formal application production release NO-GO; seven findings, 17 unsigned gates and two historical lint issues unchanged.
+
+Foundation completed at source/CI level (1 of 5 implementation phases verified; 0 formally closed until receipt). New paths: SDK/python/ReadBox/{__init__,config,client,engine,exceptions,models}.py; SDK/python/pyproject.toml; SDK/python/tests/{test_config,test_engine}.py; .github/workflows/python-sdk-ci.yml. Existing 13 workflows unchanged. Next SDK-PY-02 requires fresh approval and publication parity, maximum 17 paths from 002; no Phase02–05 implementation here. The old planning snapshots above are historical, superseded for Phase01 only.
