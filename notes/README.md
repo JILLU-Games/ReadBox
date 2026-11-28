@@ -14,3 +14,7 @@ Audit only the user-named feature/module, pin actual source SHA, inspect real so
 
 ## Historical cleanup
 Prior standalone audits, plans and obsolete feature indexes have been reduced to link-compatible archive pointers. Their original content is available in the [immutable pre-cleanup tree](https://github.com/vibtoolshq/ReadBox/tree/95831b8eede7a33b5d22e1686403b6d91c82cac2/notes). Historical progress, security/acceptance evidence, existing archive pointers and release governance remain intact. No source changes, live operations, or CI trigger intended for this notes-only audit branch.
+
+## Python SDK planning (not implementation)
+
+[Python SDK planning entrypoint](python-sdk/README.md): five phases, 0/5 implemented, first phase awaits separate approval. Planning inspected input adfbaef4684ca751c6489179c5208132c351d2fd; verify actual planning publication SHA/tree and all three fixed refs before work. Existing application release NO-GO unchanged.
