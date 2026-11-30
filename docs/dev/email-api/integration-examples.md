@@ -33,7 +33,10 @@ read -rsp 'API key: ' READBOX_API_KEY; echo
 curl --fail-with-body -sS --max-time 20 -H "Authorization: Bearer $READBOX_API_KEY" "$BASE/domains"
 unset READBOX_API_KEY
 ```
-## Python
+## Python (raw HTTP, not the SDK)
+
+The following example uses urllib directly and its own READBOX_API_KEY environment variable. For the separate local Python SDK, use the [SDK repository guide](https://github.com/vibtoolshq/ReadBox/blob/main/SDK/python/README.md) and its READBOX_API_BASE_URL / READBOX_API_SECRET_KEY variables. The SDK does not automatically alias READBOX_API_KEY.
+
 ```python
 import os, json, urllib.request
 class NoRedirect(urllib.request.HTTPRedirectHandler):
